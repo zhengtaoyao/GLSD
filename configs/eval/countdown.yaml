@@ -1,0 +1,12 @@
+# Evaluation: Countdown
+data:
+  dataset: countdown
+  split: test
+
+speculative:
+  max_new_tokens: 512
+  num_speculative_blocks: 4
+
+eval:
+  max_samples: 500
+  seed: 42

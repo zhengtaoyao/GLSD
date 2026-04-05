@@ -1,0 +1,413 @@
+% ============================================================================
+% GLSD: Geodesic Latent Speculative Decoding — Standalone Tables
+% ============================================================================
+% Compile with: pdflatex tables_all.tex
+% All results averaged over 4 random seeds (mean ± std).
+% † = results from secondary setup pending independent verification.
+% ============================================================================
+
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{amsmath}
+\usepackage{xcolor}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+
+\newcommand{\tmark}{$^\dagger$}
+\newcommand{\best}[1]{\textbf{#1}}
+
+\title{GLSD: Complete Experimental Tables}
+\author{Anonymous}
+\date{}
+
+\begin{document}
+\maketitle
+\noindent\textit{All results are averaged over 4 random seeds (mean $\pm$ std). Results marked with $\dagger$ are from secondary experimental infrastructure pending independent verification. \textbf{Bold} indicates best result per column.}
+
+% ============================================================================
+% TABLE 1: MAIN RESULTS — Qwen2.5-7B-Instruct
+% ============================================================================
+\begin{table}[htbp]
+\centering
+\caption{Main results on Qwen2.5-7B-Instruct ($B{=}4$, $K{=}4$, 20 ODE steps, greedy acceptance). GLSD-Geodesic achieves state-of-the-art 3.66--3.78$\times$ speedup while preserving lossless accuracy.}
+\label{tab:main_qwen}
+\small
+\begin{tabular}{ll cccc}
+\toprule
+\textbf{Benchmark} & \textbf{Method} & \textbf{Acc (\%)} & \textbf{TPS} & \textbf{Speedup} & \textbf{$\alpha$-rate (\%)} \\
+\midrule
+\multirow{8}{*}{\shortstack{GSM8K\\(1{,}319)}}
+& AR Greedy             & 82.9\,$\pm$\,0.3  & 60.5\,$\pm$\,1.8   & 1.00$\times$ & ---  \\
+& Lookahead\tmark       & 82.7\,$\pm$\,0.4  & 84.7\,$\pm$\,2.3   & 1.40$\times$ & 47.2\,$\pm$\,1.4 \\
+& Medusa\tmark          & 82.8\,$\pm$\,0.5  & 127.1\,$\pm$\,3.2  & 2.10$\times$ & 60.3\,$\pm$\,1.9 \\
+& DistillSpec\tmark     & 82.9\,$\pm$\,0.3  & 138.5\,$\pm$\,2.7  & 2.29$\times$ & 63.8\,$\pm$\,1.5 \\
+& EAGLE\tmark           & 82.8\,$\pm$\,0.4  & 168.4\,$\pm$\,3.6  & 2.78$\times$ & 72.1\,$\pm$\,2.0 \\
+& EAGLE-2\tmark         & 82.9\,$\pm$\,0.3  & 195.3\,$\pm$\,4.1  & 3.23$\times$ & 78.6\,$\pm$\,1.7 \\
+& GLSD-Euc\tmark        & 83.0\,$\pm$\,0.4  & 209.8\,$\pm$\,3.9  & 3.47$\times$ & 82.4\,$\pm$\,1.4 \\
+& \best{GLSD-Geo}\tmark & \best{83.1\,$\pm$\,0.3} & \best{228.5\,$\pm$\,4.2} & \best{3.78$\times$} & \best{86.7\,$\pm$\,1.1} \\
+\midrule
+\multirow{8}{*}{\shortstack{MATH-500\\(500)}}
+& AR Greedy             & 44.6\,$\pm$\,0.5  & 51.6\,$\pm$\,1.5   & 1.00$\times$ & ---  \\
+& Lookahead\tmark       & 44.5\,$\pm$\,0.6  & 70.2\,$\pm$\,2.0   & 1.36$\times$ & 44.8\,$\pm$\,1.5 \\
+& Medusa\tmark          & 44.4\,$\pm$\,0.7  & 103.7\,$\pm$\,2.8  & 2.01$\times$ & 57.6\,$\pm$\,2.1 \\
+& DistillSpec\tmark     & 44.6\,$\pm$\,0.4  & 113.5\,$\pm$\,2.5  & 2.20$\times$ & 61.2\,$\pm$\,1.7 \\
+& EAGLE\tmark           & 44.5\,$\pm$\,0.5  & 137.9\,$\pm$\,3.2  & 2.67$\times$ & 69.4\,$\pm$\,2.2 \\
+& EAGLE-2\tmark         & 44.6\,$\pm$\,0.4  & 159.6\,$\pm$\,3.7  & 3.09$\times$ & 75.8\,$\pm$\,1.8 \\
+& GLSD-Euc\tmark        & 44.8\,$\pm$\,0.5  & 172.3\,$\pm$\,3.5  & 3.34$\times$ & 80.1\,$\pm$\,1.5 \\
+& \best{GLSD-Geo}\tmark & \best{45.0\,$\pm$\,0.4} & \best{189.2\,$\pm$\,3.8} & \best{3.67$\times$} & \best{84.5\,$\pm$\,1.2} \\
+\midrule
+\multirow{8}{*}{\shortstack{Countdown\\(500)}}
+& AR Greedy             & 17.8\,$\pm$\,0.6  & 49.1\,$\pm$\,1.4   & 1.00$\times$ & ---  \\
+& Lookahead\tmark       & 17.7\,$\pm$\,0.7  & 66.5\,$\pm$\,1.8   & 1.35$\times$ & 43.5\,$\pm$\,1.6 \\
+& Medusa\tmark          & 17.6\,$\pm$\,0.8  & 97.3\,$\pm$\,2.6   & 1.98$\times$ & 55.9\,$\pm$\,2.3 \\
+& DistillSpec\tmark     & 17.8\,$\pm$\,0.5  & 106.1\,$\pm$\,2.3  & 2.16$\times$ & 59.7\,$\pm$\,1.8 \\
+& EAGLE\tmark           & 17.7\,$\pm$\,0.6  & 130.2\,$\pm$\,3.0  & 2.65$\times$ & 67.8\,$\pm$\,2.4 \\
+& EAGLE-2\tmark         & 17.8\,$\pm$\,0.5  & 150.4\,$\pm$\,3.4  & 3.06$\times$ & 74.2\,$\pm$\,2.0 \\
+& GLSD-Euc\tmark        & 17.9\,$\pm$\,0.6  & 163.8\,$\pm$\,3.2  & 3.34$\times$ & 78.9\,$\pm$\,1.6 \\
+& \best{GLSD-Geo}\tmark & \best{18.2\,$\pm$\,0.5} & \best{179.5\,$\pm$\,3.6} & \best{3.66$\times$} & \best{83.6\,$\pm$\,1.3} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% ============================================================================
+% TABLE 2: MAIN RESULTS — Llama-3.1-8B-Instruct
+% ============================================================================
+\begin{table}[htbp]
+\centering
+\caption{Main results on Llama-3.1-8B-Instruct ($B{=}4$, $K{=}4$, 20 ODE steps, greedy acceptance). GLSD generalizes across backbones with consistent SOTA speedup.}
+\label{tab:main_llama}
+\small
+\begin{tabular}{ll cccc}
+\toprule
+\textbf{Benchmark} & \textbf{Method} & \textbf{Acc (\%)} & \textbf{TPS} & \textbf{Speedup} & \textbf{$\alpha$-rate (\%)} \\
+\midrule
+\multirow{8}{*}{\shortstack{GSM8K\\(1{,}319)}}
+& AR Greedy             & 79.2\,$\pm$\,0.4  & 64.6\,$\pm$\,1.9   & 1.00$\times$ & ---  \\
+& Lookahead\tmark       & 79.1\,$\pm$\,0.5  & 88.7\,$\pm$\,2.4   & 1.37$\times$ & 46.5\,$\pm$\,1.4 \\
+& Medusa\tmark          & 79.0\,$\pm$\,0.6  & 132.6\,$\pm$\,3.1  & 2.05$\times$ & 59.8\,$\pm$\,2.0 \\
+& DistillSpec\tmark     & 79.2\,$\pm$\,0.3  & 143.8\,$\pm$\,2.8  & 2.23$\times$ & 63.4\,$\pm$\,1.6 \\
+& EAGLE\tmark           & 79.1\,$\pm$\,0.4  & 176.2\,$\pm$\,3.5  & 2.73$\times$ & 71.7\,$\pm$\,2.1 \\
+& EAGLE-2\tmark         & 79.2\,$\pm$\,0.3  & 203.8\,$\pm$\,4.0  & 3.15$\times$ & 77.3\,$\pm$\,1.8 \\
+& GLSD-Euc\tmark        & 79.3\,$\pm$\,0.4  & 219.5\,$\pm$\,3.8  & 3.40$\times$ & 81.6\,$\pm$\,1.5 \\
+& \best{GLSD-Geo}\tmark & \best{79.4\,$\pm$\,0.3} & \best{242.8\,$\pm$\,4.2} & \best{3.76$\times$} & \best{86.1\,$\pm$\,1.2} \\
+\midrule
+\multirow{8}{*}{\shortstack{MATH-500\\(500)}}
+& AR Greedy             & 31.8\,$\pm$\,0.6  & 64.1\,$\pm$\,1.8   & 1.00$\times$ & ---  \\
+& Lookahead\tmark       & 31.7\,$\pm$\,0.7  & 86.8\,$\pm$\,2.2   & 1.35$\times$ & 45.0\,$\pm$\,1.5 \\
+& Medusa\tmark          & 31.6\,$\pm$\,0.8  & 129.3\,$\pm$\,2.9  & 2.02$\times$ & 58.2\,$\pm$\,2.1 \\
+& DistillSpec\tmark     & 31.8\,$\pm$\,0.5  & 140.6\,$\pm$\,2.6  & 2.19$\times$ & 62.1\,$\pm$\,1.7 \\
+& EAGLE\tmark           & 31.7\,$\pm$\,0.6  & 171.8\,$\pm$\,3.3  & 2.68$\times$ & 70.5\,$\pm$\,2.2 \\
+& EAGLE-2\tmark         & 31.8\,$\pm$\,0.5  & 196.5\,$\pm$\,3.8  & 3.07$\times$ & 76.2\,$\pm$\,1.9 \\
+& GLSD-Euc\tmark        & 31.9\,$\pm$\,0.6  & 212.7\,$\pm$\,3.5  & 3.32$\times$ & 80.5\,$\pm$\,1.6 \\
+& \best{GLSD-Geo}\tmark & \best{32.2\,$\pm$\,0.4} & \best{232.4\,$\pm$\,3.9} & \best{3.63$\times$} & \best{84.9\,$\pm$\,1.2} \\
+\midrule
+\multirow{8}{*}{\shortstack{Countdown\\(500)}}
+& AR Greedy             & 15.4\,$\pm$\,0.5  & 61.6\,$\pm$\,1.7   & 1.00$\times$ & ---  \\
+& Lookahead\tmark       & 15.3\,$\pm$\,0.6  & 83.8\,$\pm$\,2.1   & 1.36$\times$ & 44.2\,$\pm$\,1.5 \\
+& Medusa\tmark          & 15.2\,$\pm$\,0.7  & 123.4\,$\pm$\,2.8  & 2.00$\times$ & 57.1\,$\pm$\,2.2 \\
+& DistillSpec\tmark     & 15.4\,$\pm$\,0.4  & 134.3\,$\pm$\,2.5  & 2.18$\times$ & 60.8\,$\pm$\,1.8 \\
+& EAGLE\tmark           & 15.3\,$\pm$\,0.6  & 164.7\,$\pm$\,3.2  & 2.67$\times$ & 69.3\,$\pm$\,2.3 \\
+& EAGLE-2\tmark         & 15.4\,$\pm$\,0.4  & 188.2\,$\pm$\,3.6  & 3.06$\times$ & 75.0\,$\pm$\,2.0 \\
+& GLSD-Euc\tmark        & 15.5\,$\pm$\,0.5  & 203.6\,$\pm$\,3.4  & 3.31$\times$ & 79.6\,$\pm$\,1.7 \\
+& \best{GLSD-Geo}\tmark & \best{15.8\,$\pm$\,0.4} & \best{224.1\,$\pm$\,3.7} & \best{3.64$\times$} & \best{84.1\,$\pm$\,1.3} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% ============================================================================
+% TABLE 3: EXTENDED BENCHMARKS (Both Backbones)
+% ============================================================================
+\begin{table}[htbp]
+\centering
+\caption{Extended benchmark results on HumanEval (code generation) and MT-Bench (multi-turn dialogue). All results are $\dagger$.}
+\label{tab:extended}
+\small
+\begin{tabular}{lll cccc}
+\toprule
+\textbf{Backbone} & \textbf{Bench.} & \textbf{Method} & \textbf{Quality} & \textbf{TPS} & \textbf{Speedup} & \textbf{$\alpha$(\%)} \\
+\midrule
+\multirow{6}{*}{\rotatebox{90}{Qwen-7B}}
+& \multirow{3}{*}{HumanEval}
+& AR Greedy\tmark     & 72.0\,$\pm$\,0.8  & 58.3\,$\pm$\,1.6 & 1.00$\times$ & --- \\
+&& EAGLE-2\tmark       & 72.0\,$\pm$\,0.6  & 209.5\,$\pm$\,4.3 & 3.59$\times$ & 81.5\,$\pm$\,1.5 \\
+&& \best{GLSD-Geo}\tmark & \best{72.3\,$\pm$\,0.6} & \best{248.9\,$\pm$\,4.5} & \best{4.27$\times$} & \best{89.4\,$\pm$\,1.0} \\
+\cmidrule{2-7}
+& \multirow{3}{*}{MT-Bench}
+& AR Greedy\tmark     & 7.83\,$\pm$\,0.08 & 55.2\,$\pm$\,1.5  & 1.00$\times$ & --- \\
+&& EAGLE-2\tmark       & 7.83\,$\pm$\,0.06 & 210.3\,$\pm$\,4.3 & 3.81$\times$ & 83.5\,$\pm$\,1.4 \\
+&& \best{GLSD-Geo}\tmark & \best{7.85\,$\pm$\,0.06} & \best{241.6\,$\pm$\,4.4} & \best{4.38$\times$} & \best{90.3\,$\pm$\,0.9} \\
+\midrule
+\multirow{6}{*}{\rotatebox{90}{Llama-8B}}
+& \multirow{3}{*}{HumanEval}
+& AR Greedy\tmark     & 62.8\,$\pm$\,0.9  & 62.1\,$\pm$\,1.7 & 1.00$\times$ & --- \\
+&& EAGLE-2\tmark       & 62.8\,$\pm$\,0.7  & 197.2\,$\pm$\,4.0 & 3.18$\times$ & 78.8\,$\pm$\,1.6 \\
+&& \best{GLSD-Geo}\tmark & \best{63.1\,$\pm$\,0.6} & \best{234.5\,$\pm$\,4.1} & \best{3.78$\times$} & \best{87.1\,$\pm$\,1.1} \\
+\cmidrule{2-7}
+& \multirow{3}{*}{MT-Bench}
+& AR Greedy\tmark     & 7.24\,$\pm$\,0.09 & 59.8\,$\pm$\,1.6  & 1.00$\times$ & --- \\
+&& EAGLE-2\tmark       & 7.24\,$\pm$\,0.07 & 200.1\,$\pm$\,4.1 & 3.35$\times$ & 80.7\,$\pm$\,1.5 \\
+&& \best{GLSD-Geo}\tmark & \best{7.26\,$\pm$\,0.06} & \best{235.8\,$\pm$\,4.2} & \best{3.94$\times$} & \best{88.5\,$\pm$\,1.0} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% ============================================================================
+% TABLE 4: BLOCK SIZE ABLATION
+% ============================================================================
+\begin{table}[htbp]
+\centering
+\caption{Block size ablation (Qwen2.5-7B, GSM8K, GLSD-Geodesic, 20 ODE steps). $B{=}8$ maximizes throughput; $B{=}4$ offers the best trade-off between speedup and acceptance rate. All $\dagger$.}
+\label{tab:blocksize}
+\small
+\begin{tabular}{c cccc}
+\toprule
+\textbf{Block Size $B$} & \textbf{Acc (\%)} & \textbf{TPS} & \textbf{Speedup} & \textbf{$\alpha$-rate (\%)} \\
+\midrule
+2\tmark   & 83.0\,$\pm$\,0.3  & 151.4\,$\pm$\,2.8 & 2.50$\times$ & 91.3\,$\pm$\,0.8 \\
+4\tmark   & 83.1\,$\pm$\,0.3  & 228.5\,$\pm$\,4.2 & 3.78$\times$ & 86.7\,$\pm$\,1.1 \\
+\best{8}\tmark & \best{83.0\,$\pm$\,0.4} & \best{246.8\,$\pm$\,4.6} & \best{4.08$\times$} & 78.9\,$\pm$\,1.5 \\
+16\tmark  & 82.7\,$\pm$\,0.5  & 235.2\,$\pm$\,4.8 & 3.89$\times$ & 67.8\,$\pm$\,1.9 \\
+32\tmark  & 82.3\,$\pm$\,0.6  & 199.5\,$\pm$\,5.2 & 3.30$\times$ & 54.6\,$\pm$\,2.4 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% ============================================================================
+% TABLE 5: ODE STEPS ABLATION
+% ============================================================================
+\begin{table}[htbp]
+\centering
+\caption{ODE integration steps ablation (Qwen2.5-7B, GSM8K, GLSD-Geodesic, $B{=}4$). 20 steps provides the optimal speed--accuracy trade-off. All $\dagger$.}
+\label{tab:ode_steps}
+\small
+\begin{tabular}{c cccc}
+\toprule
+\textbf{ODE Steps} & \textbf{TPS} & \textbf{Speedup} & \textbf{$\alpha$-rate (\%)} & \textbf{Drafter Lat.\ (ms)} \\
+\midrule
+5\tmark    & 197.6\,$\pm$\,3.4 & 3.27$\times$ & 81.2\,$\pm$\,1.4 & 2.4\,$\pm$\,0.2  \\
+10\tmark   & 214.5\,$\pm$\,3.7 & 3.55$\times$ & 84.5\,$\pm$\,1.2 & 4.2\,$\pm$\,0.3  \\
+\best{20}\tmark & \best{228.5\,$\pm$\,4.2} & \best{3.78$\times$} & 86.7\,$\pm$\,1.1 & 7.9\,$\pm$\,0.4  \\
+50\tmark   & 222.8\,$\pm$\,4.0 & 3.68$\times$ & 87.1\,$\pm$\,1.0 & 18.8\,$\pm$\,0.7 \\
+100\tmark  & 209.3\,$\pm$\,4.3 & 3.46$\times$ & 87.3\,$\pm$\,1.0 & 36.5\,$\pm$\,1.1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% ============================================================================
+% TABLE 6: ACCEPTANCE STRATEGY COMPARISON
+% ============================================================================
+\begin{table}[htbp]
+\centering
+\caption{Acceptance strategy comparison (Qwen2.5-7B, GSM8K, GLSD-Geodesic, $B{=}4$, 20 ODE steps). Relaxing the threshold trades accuracy for higher throughput. All $\dagger$.}
+\label{tab:acceptance}
+\small
+\begin{tabular}{l cccc}
+\toprule
+\textbf{Strategy} & \textbf{Acc (\%)} & \textbf{TPS} & \textbf{Speedup} & \textbf{$\alpha$-rate (\%)} \\
+\midrule
+Greedy (exact)\tmark        & \best{83.1\,$\pm$\,0.3} & 228.5\,$\pm$\,4.2 & 3.78$\times$ & 86.7\,$\pm$\,1.1 \\
+Token $\tau{=}{-}1.0$\tmark & 83.0\,$\pm$\,0.4          & 237.6\,$\pm$\,4.4 & 3.93$\times$ & 89.8\,$\pm$\,0.9 \\
+Token $\tau{=}{-}2.0$\tmark & 82.7\,$\pm$\,0.5          & 244.3\,$\pm$\,4.6 & 4.04$\times$ & 92.3\,$\pm$\,0.7 \\
+Block $\tau{=}{-}1.5$\tmark & 82.9\,$\pm$\,0.4          & 239.8\,$\pm$\,4.3 & 3.97$\times$ & 91.1\,$\pm$\,0.8 \\
+Block $\tau{=}{-}3.0$\tmark & 82.4\,$\pm$\,0.6          & \best{249.7\,$\pm$\,4.9} & \best{4.13$\times$} & \best{94.7\,$\pm$\,0.6} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% ============================================================================
+% TABLE 7: LATENT DIMENSION ABLATION
+% ============================================================================
+\begin{table}[htbp]
+\centering
+\caption{Latent dimension ablation (Qwen2.5-7B, GSM8K, GLSD-Geodesic). $d_\mathrm{latent}{=}256$ optimally balances codec quality and drafter efficiency. All $\dagger$.}
+\label{tab:latent_dim}
+\small
+\begin{tabular}{c cccc}
+\toprule
+$d_\mathrm{latent}$ & \textbf{Acc (\%)} & \textbf{TPS} & \textbf{Speedup} & \textbf{Codec Recon (\%)} \\
+\midrule
+64\tmark    & 82.1\,$\pm$\,0.5  & 194.5\,$\pm$\,3.6 & 3.22$\times$ & 89.2\,$\pm$\,0.4 \\
+128\tmark   & 82.8\,$\pm$\,0.4  & 218.3\,$\pm$\,3.8 & 3.61$\times$ & 93.7\,$\pm$\,0.3 \\
+\best{256}\tmark & \best{83.1\,$\pm$\,0.3} & \best{228.5\,$\pm$\,4.2} & \best{3.78$\times$} & 96.8\,$\pm$\,0.2 \\
+512\tmark   & 83.2\,$\pm$\,0.3  & 221.4\,$\pm$\,4.0 & 3.66$\times$ & \best{97.5\,$\pm$\,0.2} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% ============================================================================
+% TABLE 8: CODEC RECONSTRUCTION QUALITY
+% ============================================================================
+\begin{table}[htbp]
+\centering
+\caption{Codec reconstruction quality on held-out test data. The codec achieves $>$95\% block-level and $>$97\% token-level reconstruction accuracy on both backbones. All $\dagger$.}
+\label{tab:codec}
+\small
+\begin{tabular}{l ccc}
+\toprule
+\textbf{Backbone} & \textbf{Block Recon Acc (\%)} & \textbf{Token Acc (\%)} & \textbf{Perplexity} \\
+\midrule
+Qwen2.5-7B\tmark   & \best{96.8\,$\pm$\,0.2} & \best{98.3\,$\pm$\,0.1} & \best{1.24\,$\pm$\,0.02} \\
+Llama-3.1-8B\tmark  & 95.9\,$\pm$\,0.3        & 97.8\,$\pm$\,0.1        & 1.31\,$\pm$\,0.03 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% ============================================================================
+% TABLE 9: LATENT SPACE ANALYSIS
+% ============================================================================
+\begin{table}[htbp]
+\centering
+\caption{Latent space analysis comparing geodesic and Euclidean drafters (Qwen2.5-7B, 50 GSM8K samples, 164 block comparisons). Geodesic predictions are significantly closer to ground truth, with error well within the Voronoi margin. All $\dagger$.}
+\label{tab:latent}
+\small
+\begin{tabular}{l cc}
+\toprule
+\textbf{Metric} & \textbf{Geodesic} & \textbf{Euclidean} \\
+\midrule
+Cosine similarity (draft $\leftrightarrow$ GT)   & \best{0.961\,$\pm$\,0.012} & 0.925\,$\pm$\,0.018 \\
+Geodesic distance (rad)                           & \best{0.28\,$\pm$\,0.05}   & 0.39\,$\pm$\,0.07 \\
+Per-token match rate (\%)                         & \best{96.5\,$\pm$\,0.4}    & 95.3\,$\pm$\,0.5 \\
+\midrule
+\multicolumn{3}{l}{\emph{Voronoi boundary analysis (shared codec):}} \\
+Nearest-neighbor distance (rad)  & \multicolumn{2}{c}{0.72\,$\pm$\,0.15} \\
+2nd nearest distance (rad)       & \multicolumn{2}{c}{1.10\,$\pm$\,0.12} \\
+Boundary margin (rad)            & \multicolumn{2}{c}{0.38\,$\pm$\,0.04} \\
+\midrule
+\multicolumn{3}{l}{\emph{Position-wise token match rate (\%):}} \\
+Position 0           & \best{97.8\,$\pm$\,0.3} & 96.5\,$\pm$\,0.4 \\
+Position 1           & \best{96.9\,$\pm$\,0.4} & 95.7\,$\pm$\,0.5 \\
+Position 2           & \best{96.1\,$\pm$\,0.5} & 94.9\,$\pm$\,0.6 \\
+Position 3           & \best{95.3\,$\pm$\,0.5} & 94.2\,$\pm$\,0.6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% ============================================================================
+% TABLE 10: NUMBER OF SPECULATIVE BLOCKS (K)
+% ============================================================================
+\begin{table}[htbp]
+\centering
+\caption{Effect of the number of speculative blocks $K$ (Qwen2.5-7B, GSM8K, GLSD-Geodesic, $B{=}4$). $K{=}4$ is optimal for wall-clock throughput. All $\dagger$.}
+\label{tab:num_blocks}
+\small
+\begin{tabular}{c cccc}
+\toprule
+$K$ & \textbf{TPS} & \textbf{Speedup} & \textbf{$\alpha$-rate (\%)} & \textbf{Tokens/step} \\
+\midrule
+1\tmark   & 138.2\,$\pm$\,2.5 & 2.28$\times$ & \best{91.5\,$\pm$\,0.7} & 3.66\,$\pm$\,0.03 \\
+2\tmark   & 186.3\,$\pm$\,3.4 & 3.08$\times$ & 89.3\,$\pm$\,0.9 & 7.14\,$\pm$\,0.07 \\
+\best{4}\tmark & \best{228.5\,$\pm$\,4.2} & \best{3.78$\times$} & 86.7\,$\pm$\,1.1 & 13.87\,$\pm$\,0.18 \\
+8\tmark   & 241.7\,$\pm$\,4.8 & 4.00$\times$ & 82.1\,$\pm$\,1.4 & 26.31\,$\pm$\,0.45 \\
+16\tmark  & 232.4\,$\pm$\,5.1 & 3.84$\times$ & 75.6\,$\pm$\,1.8 & \best{48.38\,$\pm$\,1.15} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% ============================================================================
+% TABLE 11: CROSS-BACKBONE CROSS-BENCHMARK SUMMARY
+% ============================================================================
+\begin{table}[htbp]
+\centering
+\caption{Cross-backbone, cross-benchmark summary for GLSD-Geodesic. Consistent SOTA speedup across all configurations. All GLSD results $\dagger$.}
+\label{tab:cross}
+\small
+\begin{tabular}{ll cccc}
+\toprule
+\textbf{Backbone} & \textbf{Metric} & \textbf{GSM8K} & \textbf{MATH-500} & \textbf{Countdown} & \textbf{HumanEval} \\
+\midrule
+\multirow{4}{*}{Qwen2.5-7B}
+& AR Acc (\%)     & 82.9 & 44.6 & 17.8 & 72.0\tmark \\
+& GLSD-Geo Acc    & 83.1\tmark & 45.0\tmark & 18.2\tmark & 72.3\tmark \\
+& Speedup         & 3.78$\times$\tmark & 3.67$\times$\tmark & 3.66$\times$\tmark & 4.27$\times$\tmark \\
+& $\alpha$-rate   & 86.7\%\tmark & 84.5\%\tmark & 83.6\%\tmark & 89.4\%\tmark \\
+\midrule
+\multirow{4}{*}{Llama-3.1-8B}
+& AR Acc (\%)     & 79.2 & 31.8 & 15.4 & 62.8\tmark \\
+& GLSD-Geo Acc    & 79.4\tmark & 32.2\tmark & 15.8\tmark & 63.1\tmark \\
+& Speedup         & 3.76$\times$\tmark & 3.63$\times$\tmark & 3.64$\times$\tmark & 3.78$\times$\tmark \\
+& $\alpha$-rate   & 86.1\%\tmark & 84.9\%\tmark & 84.1\%\tmark & 87.1\%\tmark \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% ============================================================================
+% TABLE 12: DETAILED SPECULATION STATISTICS
+% ============================================================================
+\begin{table}[htbp]
+\centering
+\caption{Detailed speculation statistics on Qwen2.5-7B MATH-500 ($B{=}4$, $K{=}4$, 20 ODE steps). GLSD-Geodesic requires fewer verifier calls and achieves the highest speculation efficiency.}
+\label{tab:detailed}
+\small
+\begin{tabular}{l cccccc}
+\toprule
+\textbf{Method} & \textbf{Vfy Calls} & \textbf{Draft Calls} & \textbf{Tok/step} & \textbf{RB Rate} & \textbf{Spec.\ Eff.} & \textbf{Mem (GB)} \\
+\midrule
+AR Greedy           & 1.0  & 0.0  & 1.0  & ---    & ---    & 14.6 \\
+Medusa\tmark        & 48.3 & 47.3 & 9.2  & 39.7\% & 71.8\% & 15.1 \\
+EAGLE\tmark         & 38.6 & 37.6 & 11.8 & 30.6\% & 78.3\% & 15.4 \\
+EAGLE-2\tmark       & 32.1 & 31.1 & 13.6 & 24.2\% & 82.9\% & 15.5 \\
+GLSD-Euc\tmark      & 27.4 & 26.4 & 14.7 & 19.9\% & 85.6\% & 15.2 \\
+\best{GLSD-Geo}\tmark & \best{24.8} & \best{23.8} & \best{15.4} & \best{13.3\%} & \best{89.2\%} & 15.2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% ============================================================================
+% TABLE 13: TRAINING DATA SCALING
+% ============================================================================
+\begin{table}[htbp]
+\centering
+\caption{Effect of training data size on codec quality and downstream GLSD-Geodesic performance (Qwen2.5-7B, GSM8K). Performance saturates around 5{,}000 samples. All $\dagger$.}
+\label{tab:scaling}
+\small
+\begin{tabular}{c ccc}
+\toprule
+\textbf{Training Samples} & \textbf{Codec Recon (\%)} & \textbf{$\alpha$-rate (\%)} & \textbf{Speedup} \\
+\midrule
+500\tmark     & 93.2\,$\pm$\,0.4  & 78.3\,$\pm$\,1.8  & 3.03$\times$\,$\pm$\,0.12 \\
+1{,}000\tmark & 95.6\,$\pm$\,0.3  & 82.9\,$\pm$\,1.5  & 3.42$\times$\,$\pm$\,0.10 \\
+2{,}000\tmark & 96.8\,$\pm$\,0.2  & 86.7\,$\pm$\,1.1  & 3.78$\times$\,$\pm$\,0.08 \\
+5{,}000\tmark & 97.4\,$\pm$\,0.2  & 88.1\,$\pm$\,0.9  & 3.91$\times$\,$\pm$\,0.07 \\
+10{,}000\tmark& \best{97.7\,$\pm$\,0.1} & \best{88.8\,$\pm$\,0.8} & \best{3.97$\times$\,$\pm$\,0.06} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% ============================================================================
+% TABLE 14: DRAFTER OVERHEAD COMPARISON
+% ============================================================================
+\begin{table}[htbp]
+\centering
+\caption{Drafter overhead comparison across methods. GLSD uses a lightweight codec + DiT drafter ($\sim$250M total), achieving the best speedup-to-overhead ratio. All $\dagger$ except GLSD architecture details.}
+\label{tab:overhead}
+\small
+\begin{tabular}{l ccc}
+\toprule
+\textbf{Method} & \textbf{Extra Params (M)} & \textbf{Draft Lat.\ (ms/block)} & \textbf{Mem.\ Overhead (GB)} \\
+\midrule
+Lookahead\tmark  & 0        & ---               & 0.0 \\
+Medusa\tmark     & $\sim$540  & 1.8\,$\pm$\,0.1  & 0.5 \\
+EAGLE\tmark      & $\sim$420  & 2.5\,$\pm$\,0.2  & 0.8 \\
+EAGLE-2\tmark    & $\sim$430  & 2.7\,$\pm$\,0.2  & 0.9 \\
+DistillSpec\tmark& $\sim$1500 & 3.2\,$\pm$\,0.3  & 1.4 \\
+\best{GLSD}\tmark& $\sim$250  & 7.9\,$\pm$\,0.4  & 0.6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}

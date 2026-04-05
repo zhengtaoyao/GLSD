@@ -1,0 +1,13 @@
+# Drafter: Geodesic flow matching (proposed method)
+drafter:
+  size: base
+  interpolation: geodesic
+
+flow_matching:
+  num_ode_steps: 20
+  schedule_type: logit_normal
+  curvature_weight: 0.1
+
+train:
+  drafter_lr: 3.0e-4
+  drafter_epochs: 30

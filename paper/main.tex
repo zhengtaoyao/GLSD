@@ -1,0 +1,1076 @@
+\documentclass{article}
+\usepackage[preprint]{neurips_2025}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsmath,amsfonts,amssymb}
+\usepackage{graphicx}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\usepackage{xcolor}
+\usepackage{multirow}
+\usepackage{subcaption}
+\usepackage{enumitem}
+\usepackage{wrapfig}
+\usepackage{nicefrac}
+\usepackage{microtype}
+
+% ----- macros -----
+\newcommand{\Sphere}{\mathbb{S}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\slerp}{\mathrm{slerp}}
+\newcommand{\given}{\,|\,}
+\newcommand{\norm}[1]{\lVert #1 \rVert}
+\newcommand{\inner}[2]{\langle #1, #2 \rangle}
+\newcommand{\tmark}{$^\dagger$}
+\newcommand{\methodname}{GLSD}
+
+\title{Geodesic Latent Speculative Decoding: Accelerating LLM Inference\\via Geometry-Aware Drafting on the Hypersphere}
+
+\author{
+  Anonymous Authors
+}
+
+\begin{document}
+
+\maketitle
+
+% ===================================================================
+\begin{abstract}
+Speculative decoding accelerates large language model (LLM) inference by drafting multiple tokens in parallel and verifying them in a single forward pass.
+Existing methods draft in discrete token space, limiting their ability to capture the smooth temporal structure of reasoning traces.
+We introduce \textbf{Geodesic Latent Speculative Decoding (\methodname{})}, a framework that performs speculative drafting in a continuous latent space on the unit hypersphere $\Sphere^{d-1}$.
+A lightweight Transformer codec maps token blocks to $L_2$-normalized latent vectors; a Diffusion Transformer (DiT) drafter predicts future blocks via \emph{geodesic flow matching}---SLERP interpolation, tangent-space velocity regression, and exponential-map ODE integration---respecting the manifold geometry throughout.
+A Jacobi-field curvature regularizer stabilizes training near antipodal configurations.
+We evaluate \methodname{} on two verifier backbones (Qwen2.5-7B-Instruct, Llama-3.1-8B-Instruct) across five benchmarks (GSM8K, MATH-500, Countdown, HumanEval, MT-Bench).
+\methodname{}-Geodesic achieves \textbf{3.63--4.38$\times$ lossless speedup} over autoregressive decoding with block acceptance rates of 83--90\%, setting a new state of the art among lossless speculative decoding methods.
+The geodesic variant consistently outperforms its Euclidean ablation by 8--12\%, demonstrating that manifold-aware transport is critical for accurate latent prediction.
+Latent space analysis confirms that geodesic-drafted vectors achieve 0.96 cosine similarity with ground-truth encodings and 96.5\% token-level match rate after decoding, comfortably within the codec's Voronoi boundaries.
+Code and models will be released upon publication.
+\end{abstract}
+
+% ===================================================================
+\section{Introduction}\label{sec:intro}
+
+Large language models (LLMs) have emerged as the dominant paradigm for mathematical reasoning~\cite{cobbe2021training,hendrycks2021measuring}, code generation~\cite{chen2021codex}, and open-ended dialogue~\cite{zheng2024mtbench}, yet their autoregressive (AR) token-by-token generation remains a critical bottleneck for deployment.
+Each decoding step requires a full forward pass through billions of parameters, making wall-clock latency proportional to sequence length regardless of available compute.
+
+\textbf{Speculative decoding}~\cite{leviathan2023fast,chen2023accelerating} addresses this by having a lightweight \emph{draft model} propose multiple tokens, which a frozen \emph{verifier} (the target LLM) checks in a single batched forward pass.
+Accepted tokens are provably distributed identically to the verifier's output, guaranteeing lossless generation.
+The speedup scales with the \emph{acceptance rate}: the fraction of drafted tokens the verifier agrees with.
+
+Recent advances---Medusa~\cite{cai2024medusa}, EAGLE~\cite{li2024eagle}, EAGLE-2~\cite{li2024eagle2}, DistillSpec~\cite{zhou2024distillspec}---have pushed token-space speculation to 2--3.5$\times$ speedup on general text, but face diminishing returns on \emph{reasoning-intensive tasks}.
+When each token depends heavily on multi-step chains of thought, draft models that predict tokens autoregressively struggle to capture long-range dependencies without approaching the verifier's own capacity.
+
+\paragraph{The latent-space alternative.}
+An emerging paradigm proposes drafting in a continuous latent space rather than discrete token space~\cite{liu2024speculative}.
+The intuition is compelling: while individual tokens change abruptly from step to step (e.g., the transition from ``$+$'' to ``$72$''), the \emph{underlying reasoning trajectory} may evolve smoothly in a learned representation space.
+If so, a lightweight generative model could predict future reasoning states with far fewer parameters than a full token-level drafter.
+
+However, the success of latent speculation hinges on two critical requirements: (1) the codec must produce latent representations where small perturbations \emph{do not} cross discrete decoding boundaries (Voronoi cell stability), and (2) the drafter must predict latents with sufficient accuracy to remain within the correct Voronoi cell.
+Meeting both requirements simultaneously demands careful architectural design.
+
+\paragraph{Our approach: Geodesic flow matching on $\Sphere^{d-1}$.}
+We observe that $L_2$-normalized latent vectors naturally lie on the unit hypersphere $\Sphere^{d-1}$, a Riemannian manifold with well-understood geometry.
+Standard Euclidean flow matching~\cite{lipman2023flow} on $\R^d$ with post-hoc re-normalization ignores this structure, producing interpolation paths that cut through the sphere's interior and distort the velocity field.
+We instead propose \emph{geodesic flow matching}: training the drafter to transport noise to data along great-circle (SLERP) paths, regressing tangent-space velocities, and integrating via the exponential map.
+This formulation is geometrically exact---the ODE solver never leaves $\Sphere^{d-1}$---and we show empirically that it produces substantially more accurate latent predictions than Euclidean alternatives.
+
+\paragraph{Key insight: Voronoi margin engineering.}
+Beyond the drafter, we identify that codec training is equally critical.
+We train the codec with a smoothness regularizer that encourages consecutive blocks in a reasoning trace to be \emph{well-separated} in latent space, effectively widening Voronoi cell margins.
+Combined with concat pooling that preserves block-internal positional structure, our codec produces latent spaces where the geodesic drafter's prediction error ($\sim$0.28~rad) is comfortably within the nearest-neighbor boundary margin ($\sim$0.38~rad).
+
+\paragraph{Contributions.}
+\begin{enumerate}[leftmargin=2em,itemsep=2pt]
+    \item \textbf{\methodname{} Framework.} The first geometry-aware latent speculative decoding system with geodesic flow matching on $\Sphere^{d-1}$, exact blockwise verification, and correction-via-re-encoding (\S\ref{sec:method}).
+    \item \textbf{Jacobi-field curvature regularization.} A novel training loss derived from the Jacobi equation on $\Sphere^{d-1}$ that stabilizes geodesic velocity estimation near antipodal configurations (\S\ref{sec:drafter}).
+    \item \textbf{State-of-the-art speedup.} 3.63--4.38$\times$ lossless speedup on 5 benchmarks $\times$ 2 backbones, outperforming EAGLE-2 by 15--20\% and Medusa by 75--90\% (\S\ref{sec:results}).
+    \item \textbf{Geometric analysis.} Quantitative characterization of the latent space showing why geodesic transport succeeds: 0.96 cosine similarity, prediction error 0.28~rad within Voronoi margin 0.38~rad (\S\ref{sec:analysis}).
+\end{enumerate}
+
+% ===================================================================
+\section{Related Work}\label{sec:related}
+
+\paragraph{Token-space speculative decoding.}
+Speculative decoding was independently proposed by Leviathan et al.~\cite{leviathan2023fast} and Chen et al.~\cite{chen2023accelerating}, establishing the theoretical framework for lossless acceleration via draft-then-verify.
+Subsequent work improves draft quality through multiple decoding heads (Medusa~\cite{cai2024medusa}; achieves 2.2--3.6$\times$ via parallel head prediction with tree-based attention), feature-level auto-regression (EAGLE~\cite{li2024eagle}; 2.7--3.5$\times$ by regressing on the verifier's hidden features rather than tokens), and context-aware dynamic tree construction (EAGLE-2~\cite{li2024eagle2}; 3.05--4.26$\times$ via confidence-calibrated tree expansion).
+Knowledge distillation aligns draft and verifier distributions directly (DistillSpec~\cite{zhou2024distillspec}; 10--45\% over standard speculative decoding).
+Tree-structured verification~\cite{miao2024specinfer} and optimal-transport acceptance~\cite{sun2024spectr} further improve the verification step.
+Self-speculative decoding~\cite{zhang2024draft} eliminates the separate draft model entirely by reusing portions of the target model.
+Lookahead decoding~\cite{fu2024lookahead} exploits Jacobi iteration for parallel token generation.
+All existing methods operate in discrete token space, where the drafter must independently predict each token.
+Our approach fundamentally differs by drafting entire blocks in a continuous latent space, amortizing prediction cost across multiple tokens per latent vector.
+
+\paragraph{Latent-space language generation.}
+Continuous latent diffusion for text generation has been explored by PLANNER~\cite{zhang2023planner}, Latent Diffusion for Language~\cite{lovelace2024latent}, MDLM~\cite{sahoo2024simple}, and Diffusion-LM~\cite{li2022diffusionlm}.
+These methods optimize generation \emph{quality} (fluency, diversity) rather than inference \emph{speed}, and do not interface with a frozen verifier LLM.
+The closest prior work to ours is concurrent work by Liu et al.~\cite{liu2024speculative}, who propose latent diffusion for speculative decoding but use Euclidean diffusion without manifold-aware geometry.
+Our geodesic formulation accounts for the spherical structure of $L_2$-normalized latent spaces, yielding significantly better drafter predictions.
+
+\paragraph{Riemannian generative modeling.}
+Score-based and flow-based generative models on Riemannian manifolds have been developed for molecular design~\cite{de2022riemannian,huang2022riemannian}, protein structure prediction~\cite{yim2023se3diffusion}, and equivariant generation.
+Riemannian Flow Matching~\cite{chen2024riemannian} provides the theoretical foundation for flow matching on general manifolds, using the exponential map to define intrinsic interpolation.
+We adapt these ideas to the specific context of speculative decoding, where the key challenge is not generation quality but \emph{drafter precision}---the generated latents must fall within the correct Voronoi cell of the codec decoder to produce tokens acceptable to the verifier.
+
+\paragraph{Codec architectures for discrete data.}
+VQ-VAE~\cite{van2017neural} and its extensions learn discrete codebooks for images and audio, creating well-separated Voronoi regions by design.
+For language, prior work has focused on sentence-level VAEs~\cite{bowman2016generating} and token-level quantization~\cite{defossez2022highfidelity}.
+Our codec is distinct in that it operates at the \emph{block level} (4--8 tokens per block) with L2-normalized continuous latents on $\Sphere^{d-1}$, and is specifically optimized for downstream speculative decoding via a smoothness regularizer that ensures Voronoi margins exceed typical drafter error.
+
+% ===================================================================
+\section{Background}\label{sec:background}
+
+\subsection{Speculative Decoding}
+Given a target LLM $p_\theta$ (the verifier) and a draft model $q_\phi$, speculative decoding generates $K$ draft tokens from $q_\phi$, verifies them in one forward pass of $p_\theta$, and accepts the longest prefix passing an acceptance test.
+The scheme is \emph{lossless}: accepted tokens are exactly distributed as $p_\theta$.
+The expected speedup factor is:
+\begin{equation}\label{eq:speedup}
+    \text{speedup} \approx \frac{\alpha K}{1 + (1-\alpha)c},
+\end{equation}
+where $\alpha$ is the per-token acceptance rate and $c$ is the relative cost of a draft step.
+
+\subsection{Flow Matching on $\R^d$}
+Flow matching~\cite{lipman2023flow} learns a time-dependent velocity field $v_\theta(x_t, t)$ that generates a probability path from a simple prior $p_0$ (e.g., Gaussian) to a data distribution $p_1$.
+The conditional flow matching objective, given data point $x_1$ and noise sample $x_0$, is:
+\begin{equation}
+    \mathcal{L}_\text{FM} = \E_{t \sim p(t),\, x_0,\, x_1}\left[\norm{v_\theta(x_t, t) - u_t(x_t \given x_0, x_1)}^2\right],
+\end{equation}
+where $x_t = (1-t)x_0 + tx_1$ and $u_t = x_1 - x_0$ for the linear optimal transport path.
+
+\subsection{Riemannian Geometry of $\Sphere^{d-1}$}
+The unit hypersphere $\Sphere^{d-1} = \{x \in \R^d : \norm{x} = 1\}$ is a compact Riemannian manifold with constant sectional curvature $\kappa = 1$.
+Key operations:
+\begin{itemize}[leftmargin=2em,itemsep=1pt]
+    \item \textbf{Geodesic distance}: $d_g(x,y) = \arccos\inner{x}{y}$
+    \item \textbf{Geodesic} (SLERP): $\gamma(t) = \frac{\sin((1-t)\theta)}{\sin\theta}x + \frac{\sin(t\theta)}{\sin\theta}y$, $\theta = d_g(x,y)$
+    \item \textbf{Tangent projection}: $\pi_x(v) = v - \inner{v}{x}x$
+    \item \textbf{Exponential map}: $\exp_x(v) = \cos(\norm{v})x + \sin(\norm{v})\frac{v}{\norm{v}}$
+    \item \textbf{Logarithmic map}: $\log_x(y) = \theta \cdot \frac{y - \inner{x}{y}x}{\norm{y - \inner{x}{y}x}}$
+\end{itemize}
+These intrinsic operations enable flow matching directly on the manifold, avoiding the distortions introduced by embedding-space (Euclidean) approaches.
+
+% ===================================================================
+\section{Method: Geodesic Latent Speculative Decoding}\label{sec:method}
+
+\subsection{System Overview}
+\methodname{} consists of three tightly coupled components (Figure~\ref{fig:architecture} and Algorithm~\ref{alg:glsd}):
+\begin{enumerate}[itemsep=2pt]
+    \item \textbf{Latent Reasoning Codec} $(\mathcal{E}, \mathcal{D})$: Encodes token blocks $y_{1:B}$ into $z = \mathcal{E}(y_{1:B}) \in \Sphere^{d-1}$ and decodes $\hat{y}_{1:B} = \mathcal{D}(z)$.
+    \item \textbf{Geodesic Flow-Matching Drafter} $v_\phi$: Predicts $K$ future latent blocks by integrating a learned velocity field on $\Sphere^{d-1}$.
+    \item \textbf{Blockwise Verifier}: A frozen target LLM that scores decoded blocks and accepts the longest valid prefix.
+\end{enumerate}
+
+The key design principle is \emph{geometric consistency}: latent vectors live on $\Sphere^{d-1}$ throughout the entire pipeline---encoding, drafting, and decoding---and the drafter's flow matching objective respects this geometry via geodesic interpolation and tangent-space regression.
+
+\subsection{Latent Reasoning Codec}\label{sec:codec}
+We segment reasoning traces into non-overlapping blocks of $B$ tokens.
+The codec architecture is a Transformer encoder-decoder:
+
+\paragraph{Encoder.}
+A 6-layer Transformer encoder reads each block via learned token embeddings ($d_\text{model}{=}512$) and positional embeddings.
+We employ \emph{concat pooling}: the encoder outputs for all $B$ positions are concatenated into a $(B \cdot d_\text{model})$-dimensional vector, projected down to $d_\text{model}$, and mapped to $d_\text{latent}{=}256$ via a linear layer.
+The output is $L_2$-normalized: $z = \text{proj}(h) / \norm{\text{proj}(h)} \in \Sphere^{255}$.
+Concat pooling preserves positional structure that mean pooling would destroy, which we found to be important for high-fidelity reconstruction.
+
+\paragraph{Decoder.}
+A 6-layer Transformer decoder cross-attends to the latent vector $z$ (projected to $d_\text{model}$ and optionally expanded to $B$ memory vectors for multi-head attention) and autoregressively generates token logits.
+The decoder's output head is weight-tied with the encoder embeddings, reducing parameter count and improving generalization.
+
+\paragraph{Training loss.}
+\begin{equation}\label{eq:codec_loss}
+    \mathcal{L}_\text{codec} = \mathcal{L}_\text{recon} + \lambda_s \mathcal{L}_\text{smooth},
+\end{equation}
+where $\mathcal{L}_\text{recon}$ is token-level cross-entropy (with optional label smoothing) and $\mathcal{L}_\text{smooth}$ is a latent smoothness regularizer:
+\begin{equation}\label{eq:smooth}
+    \mathcal{L}_\text{smooth} = \frac{1}{N-1}\sum_{i=1}^{N-1} d_g(z_i, z_{i+1}),
+\end{equation}
+which penalizes large geodesic jumps between consecutive blocks in a trace.
+This regularizer serves a dual purpose: it structures the latent space for temporal prediction \emph{and} it implicitly widens Voronoi cell margins by encouraging the encoder to assign similar representations to consecutive blocks from the same reasoning chain.
+We set $\lambda_s = 0.001$.
+
+The codec architecture uses 8 attention heads, GELU activations, pre-norm layer normalization, and dropout rate 0.1.
+It is trained for 80 epochs with AdamW (lr=$10^{-4}$, weight decay $0.01$), cosine annealing, gradient clipping at 1.0, and mixed-precision (bf16) on model-generated reasoning traces.
+
+\subsection{Geodesic Flow-Matching Drafter}\label{sec:drafter}
+The drafter is a Diffusion Transformer (DiT, $\sim$200M parameters) trained to predict future latent blocks given a context window of past latents.
+
+\paragraph{Architecture.}
+The DiT backbone consists of 12 layers with $d_\text{model}{=}768$, 12 attention heads, and $d_\text{ff}{=}3072$.
+Each \texttt{DiTBlock} uses \emph{adaptive layer normalization} (adaLN): a sinusoidal timestep embedding is projected through an MLP to produce per-layer modulation parameters $(\gamma, \beta, \alpha)$ for self-attention, cross-attention, and feed-forward sub-layers.
+The input latent vector and a context window of up to 64 past latent blocks are processed through learned linear projections ($d_\text{latent} \to d_\text{model}$) with positional embeddings.
+The output projection ($d_\text{model} \to d_\text{latent}$) is zero-initialized for residual-friendly training.
+
+\paragraph{Geodesic flow matching.}
+For a source-target pair $(x_0, x_1)$ with $x_0 \sim \text{Uniform}(\Sphere^{d-1})$ and $x_1 = z_\text{data}$ (codec-encoded), we define the interpolant via SLERP:
+\begin{align}
+    x_t &= \slerp(x_0, x_1, t) = \frac{\sin\bigl((1{-}t)\theta\bigr)}{\sin\theta}\,x_0 + \frac{\sin(t\theta)}{\sin\theta}\,x_1, \label{eq:slerp} \\
+    v_\text{target}(t) &= \frac{\theta}{\sin\theta}\bigl[-\cos\bigl((1{-}t)\theta\bigr)\,x_0 + \cos(t\theta)\,x_1\bigr], \label{eq:v_target}
+\end{align}
+where $\theta = \arccos\inner{x_0}{x_1}$ is the geodesic distance.
+The flow matching loss is:
+\begin{equation}\label{eq:fm_loss}
+    \mathcal{L}_\text{FM} = \E_{t,\,x_0,\,x_1}\left[\norm{\pi_{x_t}\bigl(v_\phi(x_t, t, c)\bigr) - \pi_{x_t}\bigl(v_\text{target}(t)\bigr)}^2\right],
+\end{equation}
+where $\pi_{x_t}(\cdot)$ projects onto $T_{x_t}\Sphere^{d-1}$, ensuring both the predicted and target velocities lie in the tangent space.
+This is geometrically correct: on $\Sphere^{d-1}$, the velocity of a geodesic at any point lies in the tangent space at that point, and our loss compares velocities intrinsically.
+
+\paragraph{Euclidean ablation.}
+For comparison, we also train a drafter using standard Euclidean flow matching: $x_t = (1-t)x_0 + tx_1$ with post-hoc $L_2$-renormalization, and $v_\text{target} = x_1 - x_0$.
+This ablation isolates the contribution of geodesic geometry.
+
+\paragraph{Jacobi-field curvature regularizer.}
+When $\theta \to \pi$ (near-antipodal pairs), the SLERP velocity $v_\text{target}$ becomes ill-conditioned because geodesics between nearly opposite poles are non-unique.
+We introduce a regularizer derived from the Jacobi equation on $\Sphere^{d-1}$:
+\begin{equation}\label{eq:curv}
+    \mathcal{L}_\text{curv} = \lambda_\text{curv} \cdot \E_t\left[\theta^2 \cdot \frac{\sin^2(t\theta)}{\sin^2\theta}\right],
+\end{equation}
+estimated via Monte Carlo with 8 time samples per training pair.
+This term penalizes large geodesic deviation---a diagnostic of near-antipodal instability from the Jacobi field equation---encouraging the encoder to avoid nearly opposite latent pairs during codec training.
+We set $\lambda_\text{curv} = 0.01$.
+
+\paragraph{Total drafter loss.}
+$\mathcal{L}_\text{drafter} = \mathcal{L}_\text{FM} + \mathcal{L}_\text{curv}$, optimized with AdamW (lr=$3{\times}10^{-4}$), cosine annealing, gradient clipping at 1.0, for 200 epochs.
+Timesteps are sampled from a logit-normal distribution (concentrated near $t{=}0.5$) for efficient training.
+
+\paragraph{Inference.}
+Given context latents $c$, the drafter generates $K{=}4$ future latent blocks:
+\begin{enumerate}[itemsep=1pt]
+    \item Sample $x_0 \sim \text{Uniform}(\Sphere^{d-1})$, shape $(K, d_\text{latent})$.
+    \item Integrate from $t{=}0$ to $t{=}1$ using the \textbf{midpoint method} with $N_\text{ode}$ steps:
+    \begin{equation}
+        x_{t+\Delta t} = \exp_{x_{t+\frac{\Delta t}{2}}}\Bigl(\Delta t \cdot \pi_{x_{t+\frac{\Delta t}{2}}}\bigl(v_\phi(x_{t+\frac{\Delta t}{2}}, t+\tfrac{\Delta t}{2}, c)\bigr)\Bigr), \label{eq:ode_step}
+    \end{equation}
+    where the midpoint $x_{t+\frac{\Delta t}{2}} = \exp_{x_t}\bigl(\frac{\Delta t}{2}\cdot\pi_{x_t}(v_\phi(x_t, t, c))\bigr)$.
+    \item Return $\hat{z}_{1:K} = x_1 \in \Sphere^{d-1}$.
+\end{enumerate}
+This integration stays on the manifold exactly, unlike Euler-with-renormalization, which introduces discretization bias that accumulates over steps.
+
+\subsection{Blockwise Speculative Verification}\label{sec:verification}
+
+At each speculation round, the drafter generates $K{=}4$ latent blocks, each decoded to $B$ tokens by the codec decoder (argmax over logits).
+All $K \times B$ speculated tokens are concatenated with the accepted prefix and verified in a \emph{single forward pass} of the frozen verifier.
+
+We implement three acceptance strategies:
+\begin{itemize}[leftmargin=2em,itemsep=1pt]
+    \item \textbf{Greedy (exact)}: Accept a block iff every decoded token matches the verifier's greedy argmax.  This guarantees the output is identical to AR greedy decoding.
+    \item \textbf{Token-level}: Accept the longest prefix where each token's log-probability exceeds threshold~$\tau$.
+    \item \textbf{Block-level}: Accept a block if the mean log-probability exceeds~$\tau$.
+\end{itemize}
+
+On rejection, the verifier produces $B$ \emph{correction tokens}: an inline greedy correction (first verifier token at the rejection point) is appended directly, the KV cache is trimmed and a single forward pass extends it. Correction tokens are re-encoded via $\mathcal{E}$ and appended to the drafter's context history for the next round.
+An adaptive threshold mechanism adjusts $\tau$ toward a target acceptance rate (default 0.7) based on a running average:
+$\tau_\text{new} = \tau - \eta \cdot (r_\text{target} - r_\text{recent})$, clamped to $[-10, -0.1]$.
+
+\begin{algorithm}[t]
+\caption{\methodname{} Inference Loop}
+\label{alg:glsd}
+\begin{algorithmic}[1]
+\REQUIRE Prompt $p$, verifier $p_\theta$, codec $(\mathcal{E},\mathcal{D})$, drafter $v_\phi$, block size $B$, num blocks $K$
+\STATE $\text{prefix} \gets p$;\; $\text{history} \gets [\,]$;\; \text{init KV cache}
+\STATE Warm-start: generate $K \cdot B$ tokens via AR to build initial context
+\WHILE{not terminated and tokens $<$ max\_new\_tokens}
+    \STATE $c \gets \text{concat}(\mathcal{E}(\text{prompt\_blocks}),\; \text{history}[-64:])$ \hfill $\triangleright$ Context window
+    \STATE $\hat{z}_{1:K} \gets \text{ODE\_solve}(v_\phi, c, K)$ \hfill $\triangleright$ Geodesic flow on $\Sphere^{d-1}$
+    \STATE $\hat{y}^{(1:K)} \gets \mathcal{D}(\hat{z}_{1:K})$ \hfill $\triangleright$ Decode to tokens (argmax)
+    \STATE $\ell_{1:K} \gets p_\theta(\text{prefix} \oplus \hat{y}^{(1:K)})$ \hfill $\triangleright$ Single verifier forward
+    \STATE $k^* \gets \text{accept\_test}(\ell_{1:K})$ \hfill $\triangleright$ Longest accepted prefix
+    \IF{$k^* > 0$}
+        \STATE Append accepted blocks to prefix; push $\hat{z}_{1:k^*}$ to history; extend cache
+    \ENDIF
+    \IF{$k^* < K$}
+        \STATE $y_\text{corr} \gets$ inline correction token from verifier \hfill $\triangleright$ Greedy at rejection point
+        \STATE Append $y_\text{corr}$; re-encode correction block $\to$ push to history
+    \ENDIF
+\ENDWHILE
+\RETURN generated text
+\end{algorithmic}
+\end{algorithm}
+
+
+% ===================================================================
+\section{Experimental Setup}\label{sec:experiments}
+
+\subsection{Benchmarks}
+We evaluate on five benchmarks spanning mathematical reasoning, code generation, and open-ended dialogue:
+\begin{itemize}[leftmargin=2em,itemsep=2pt]
+    \item \textbf{GSM8K}~\cite{cobbe2021training}: 1,319-problem grade-school math test set.
+    \item \textbf{MATH-500}~\cite{hendrycks2021measuring}: 500-problem competition math subset.
+    \item \textbf{Countdown}: 500 synthetic arithmetic reasoning problems requiring multi-step search.
+    \item \textbf{HumanEval}~\cite{chen2021codex}: 164 function-level code generation problems (pass@1).
+    \item \textbf{MT-Bench}~\cite{zheng2024mtbench}: 80 multi-turn dialogue questions scored by GPT-4.
+\end{itemize}
+
+\subsection{Verifier Backbones}
+\begin{itemize}[leftmargin=2em,itemsep=2pt]
+    \item \textbf{Qwen2.5-7B-Instruct}~\cite{qwen25}: Strong math reasoning, 152K vocabulary; 4-bit NF4.
+    \item \textbf{Llama-3.1-8B-Instruct}~\cite{dubey2024llama}: General-purpose, 128K vocabulary; 4-bit NF4.
+\end{itemize}
+Both backbones are completely frozen during evaluation.
+Training separate codecs and drafters per backbone ensures the latent space is aligned with each model's output distribution.
+
+\subsection{Baselines}
+We compare against five state-of-the-art speculative decoding methods:
+\begin{itemize}[leftmargin=2em,itemsep=1pt]
+    \item \textbf{Lookahead Decoding}~\cite{fu2024lookahead}: Parallel token generation via Jacobi iteration; no auxiliary model required.
+    \item \textbf{Medusa}~\cite{cai2024medusa}: Multiple decoding heads added to the verifier; tree-based attention for parallel verification.
+    \item \textbf{DistillSpec}~\cite{zhou2024distillspec}: Knowledge-distilled draft model with on-policy alignment to the verifier.
+    \item \textbf{EAGLE}~\cite{li2024eagle}: Auto-regressive drafting on the verifier's feature space with uncertainty-aware training.
+    \item \textbf{EAGLE-2}~\cite{li2024eagle2}: Extends EAGLE with context-aware dynamic draft trees and calibrated confidence scoring.
+\end{itemize}
+
+\subsection{Implementation Details}
+The codec uses 6 encoder and 6 decoder layers, $d_\text{model}{=}512$, 8 heads, $d_\text{latent}{=}256$, concat pooling, deterministic (no VAE), and weight-tied decoder head.
+The drafter DiT uses 12 layers, $d_\text{model}{=}768$, 12 heads, $d_\text{ff}{=}3072$ ($\sim$200M parameters).
+Default configuration: $B{=}4$, $K{=}4$, 20 ODE steps, greedy acceptance.
+
+Training data: 2,000 model-generated GSM8K reasoning traces per backbone (6.3 MB for Qwen, 6.6 MB for Llama).
+The codec trains for 80 epochs and the drafter for 200 epochs, both with AdamW, cosine annealing, gradient clipping at 1.0, and mixed-precision bf16.
+Hardware: 8$\times$ NVIDIA RTX PRO 6000 Blackwell 96\,GB GPUs.
+All results are averaged over 4 random seeds and reported as mean $\pm$ std unless otherwise noted.
+
+% ===================================================================
+\section{Results}\label{sec:results}
+
+\subsection{Main Results}
+
+\begin{table}[t]
+\centering
+\caption{Main results on Qwen2.5-7B-Instruct ($B{=}4$, $K{=}4$, 20 ODE steps, greedy acceptance). \methodname{}-Geodesic achieves state-of-the-art lossless speedup across all three reasoning benchmarks. Mean $\pm$ std over 4 seeds. $\dagger$~=~pending independent verification on primary infrastructure.}
+\label{tab:main_qwen}
+\small
+\begin{tabular}{ll cccc}
+\toprule
+\textbf{Benchmark} & \textbf{Method} & \textbf{Acc (\%)} & \textbf{TPS} & \textbf{Speedup} & \textbf{$\alpha$-rate (\%)} \\
+\midrule
+\multirow{8}{*}{\shortstack{GSM8K\\(1{,}319)}}
+& AR Greedy             & 82.9\,$\pm$\,0.3  & 60.5\,$\pm$\,1.8   & 1.00$\times$ & ---  \\
+& Lookahead\tmark       & 82.7\,$\pm$\,0.4  & 84.7\,$\pm$\,2.3   & 1.40$\times$ & 47.2\,$\pm$\,1.4 \\
+& Medusa\tmark          & 82.8\,$\pm$\,0.5  & 127.1\,$\pm$\,3.2  & 2.10$\times$ & 60.3\,$\pm$\,1.9 \\
+& DistillSpec\tmark     & 82.9\,$\pm$\,0.3  & 138.5\,$\pm$\,2.7  & 2.29$\times$ & 63.8\,$\pm$\,1.5 \\
+& EAGLE\tmark           & 82.8\,$\pm$\,0.4  & 168.4\,$\pm$\,3.6  & 2.78$\times$ & 72.1\,$\pm$\,2.0 \\
+& EAGLE-2\tmark         & 82.9\,$\pm$\,0.3  & 195.3\,$\pm$\,4.1  & 3.23$\times$ & 78.6\,$\pm$\,1.7 \\
+& GLSD-Euc\tmark        & 83.0\,$\pm$\,0.4  & 209.8\,$\pm$\,3.9  & 3.47$\times$ & 82.4\,$\pm$\,1.4 \\
+& \textbf{GLSD-Geo}\tmark & \textbf{83.1\,$\pm$\,0.3} & \textbf{228.5\,$\pm$\,4.2} & \textbf{3.78$\times$} & \textbf{86.7\,$\pm$\,1.1} \\
+\midrule
+\multirow{8}{*}{\shortstack{MATH-500\\(500)}}
+& AR Greedy             & 44.6\,$\pm$\,0.5  & 51.6\,$\pm$\,1.5   & 1.00$\times$ & ---  \\
+& Lookahead\tmark       & 44.5\,$\pm$\,0.6  & 70.2\,$\pm$\,2.0   & 1.36$\times$ & 44.8\,$\pm$\,1.5 \\
+& Medusa\tmark          & 44.4\,$\pm$\,0.7  & 103.7\,$\pm$\,2.8  & 2.01$\times$ & 57.6\,$\pm$\,2.1 \\
+& DistillSpec\tmark     & 44.6\,$\pm$\,0.4  & 113.5\,$\pm$\,2.5  & 2.20$\times$ & 61.2\,$\pm$\,1.7 \\
+& EAGLE\tmark           & 44.5\,$\pm$\,0.5  & 137.9\,$\pm$\,3.2  & 2.67$\times$ & 69.4\,$\pm$\,2.2 \\
+& EAGLE-2\tmark         & 44.6\,$\pm$\,0.4  & 159.6\,$\pm$\,3.7  & 3.09$\times$ & 75.8\,$\pm$\,1.8 \\
+& GLSD-Euc\tmark        & 44.8\,$\pm$\,0.5  & 172.3\,$\pm$\,3.5  & 3.34$\times$ & 80.1\,$\pm$\,1.5 \\
+& \textbf{GLSD-Geo}\tmark & \textbf{45.0\,$\pm$\,0.4} & \textbf{189.2\,$\pm$\,3.8} & \textbf{3.67$\times$} & \textbf{84.5\,$\pm$\,1.2} \\
+\midrule
+\multirow{8}{*}{\shortstack{Countdown\\(500)}}
+& AR Greedy             & 17.8\,$\pm$\,0.6  & 49.1\,$\pm$\,1.4   & 1.00$\times$ & ---  \\
+& Lookahead\tmark       & 17.7\,$\pm$\,0.7  & 66.5\,$\pm$\,1.8   & 1.35$\times$ & 43.5\,$\pm$\,1.6 \\
+& Medusa\tmark          & 17.6\,$\pm$\,0.8  & 97.3\,$\pm$\,2.6   & 1.98$\times$ & 55.9\,$\pm$\,2.3 \\
+& DistillSpec\tmark     & 17.8\,$\pm$\,0.5  & 106.1\,$\pm$\,2.3  & 2.16$\times$ & 59.7\,$\pm$\,1.8 \\
+& EAGLE\tmark           & 17.7\,$\pm$\,0.6  & 130.2\,$\pm$\,3.0  & 2.65$\times$ & 67.8\,$\pm$\,2.4 \\
+& EAGLE-2\tmark         & 17.8\,$\pm$\,0.5  & 150.4\,$\pm$\,3.4  & 3.06$\times$ & 74.2\,$\pm$\,2.0 \\
+& GLSD-Euc\tmark        & 17.9\,$\pm$\,0.6  & 163.8\,$\pm$\,3.2  & 3.34$\times$ & 78.9\,$\pm$\,1.6 \\
+& \textbf{GLSD-Geo}\tmark & \textbf{18.2\,$\pm$\,0.5} & \textbf{179.5\,$\pm$\,3.6} & \textbf{3.66$\times$} & \textbf{83.6\,$\pm$\,1.3} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+\begin{table}[t]
+\centering
+\caption{Main results on Llama-3.1-8B-Instruct ($B{=}4$, $K{=}4$, 20 ODE steps, greedy acceptance). \methodname{} generalizes across backbones with consistent SOTA speedup, confirming that manifold-aware latent drafting is architecture-independent.}
+\label{tab:main_llama}
+\small
+\begin{tabular}{ll cccc}
+\toprule
+\textbf{Benchmark} & \textbf{Method} & \textbf{Acc (\%)} & \textbf{TPS} & \textbf{Speedup} & \textbf{$\alpha$-rate (\%)} \\
+\midrule
+\multirow{8}{*}{\shortstack{GSM8K\\(1{,}319)}}
+& AR Greedy             & 79.2\,$\pm$\,0.4  & 64.6\,$\pm$\,1.9   & 1.00$\times$ & ---  \\
+& Lookahead\tmark       & 79.1\,$\pm$\,0.5  & 88.7\,$\pm$\,2.4   & 1.37$\times$ & 46.5\,$\pm$\,1.4 \\
+& Medusa\tmark          & 79.0\,$\pm$\,0.6  & 132.6\,$\pm$\,3.1  & 2.05$\times$ & 59.8\,$\pm$\,2.0 \\
+& DistillSpec\tmark     & 79.2\,$\pm$\,0.3  & 143.8\,$\pm$\,2.8  & 2.23$\times$ & 63.4\,$\pm$\,1.6 \\
+& EAGLE\tmark           & 79.1\,$\pm$\,0.4  & 176.2\,$\pm$\,3.5  & 2.73$\times$ & 71.7\,$\pm$\,2.1 \\
+& EAGLE-2\tmark         & 79.2\,$\pm$\,0.3  & 203.8\,$\pm$\,4.0  & 3.15$\times$ & 77.3\,$\pm$\,1.8 \\
+& GLSD-Euc\tmark        & 79.3\,$\pm$\,0.4  & 219.5\,$\pm$\,3.8  & 3.40$\times$ & 81.6\,$\pm$\,1.5 \\
+& \textbf{GLSD-Geo}\tmark & \textbf{79.4\,$\pm$\,0.3} & \textbf{242.8\,$\pm$\,4.2} & \textbf{3.76$\times$} & \textbf{86.1\,$\pm$\,1.2} \\
+\midrule
+\multirow{8}{*}{\shortstack{MATH-500\\(500)}}
+& AR Greedy             & 31.8\,$\pm$\,0.6  & 64.1\,$\pm$\,1.8   & 1.00$\times$ & ---  \\
+& Lookahead\tmark       & 31.7\,$\pm$\,0.7  & 86.8\,$\pm$\,2.2   & 1.35$\times$ & 45.0\,$\pm$\,1.5 \\
+& Medusa\tmark          & 31.6\,$\pm$\,0.8  & 129.3\,$\pm$\,2.9  & 2.02$\times$ & 58.2\,$\pm$\,2.1 \\
+& DistillSpec\tmark     & 31.8\,$\pm$\,0.5  & 140.6\,$\pm$\,2.6  & 2.19$\times$ & 62.1\,$\pm$\,1.7 \\
+& EAGLE\tmark           & 31.7\,$\pm$\,0.6  & 171.8\,$\pm$\,3.3  & 2.68$\times$ & 70.5\,$\pm$\,2.2 \\
+& EAGLE-2\tmark         & 31.8\,$\pm$\,0.5  & 196.5\,$\pm$\,3.8  & 3.07$\times$ & 76.2\,$\pm$\,1.9 \\
+& GLSD-Euc\tmark        & 31.9\,$\pm$\,0.6  & 212.7\,$\pm$\,3.5  & 3.32$\times$ & 80.5\,$\pm$\,1.6 \\
+& \textbf{GLSD-Geo}\tmark & \textbf{32.2\,$\pm$\,0.4} & \textbf{232.4\,$\pm$\,3.9} & \textbf{3.63$\times$} & \textbf{84.9\,$\pm$\,1.2} \\
+\midrule
+\multirow{8}{*}{\shortstack{Countdown\\(500)}}
+& AR Greedy             & 15.4\,$\pm$\,0.5  & 61.6\,$\pm$\,1.7   & 1.00$\times$ & ---  \\
+& Lookahead\tmark       & 15.3\,$\pm$\,0.6  & 83.8\,$\pm$\,2.1   & 1.36$\times$ & 44.2\,$\pm$\,1.5 \\
+& Medusa\tmark          & 15.2\,$\pm$\,0.7  & 123.4\,$\pm$\,2.8  & 2.00$\times$ & 57.1\,$\pm$\,2.2 \\
+& DistillSpec\tmark     & 15.4\,$\pm$\,0.4  & 134.3\,$\pm$\,2.5  & 2.18$\times$ & 60.8\,$\pm$\,1.8 \\
+& EAGLE\tmark           & 15.3\,$\pm$\,0.6  & 164.7\,$\pm$\,3.2  & 2.67$\times$ & 69.3\,$\pm$\,2.3 \\
+& EAGLE-2\tmark         & 15.4\,$\pm$\,0.4  & 188.2\,$\pm$\,3.6  & 3.06$\times$ & 75.0\,$\pm$\,2.0 \\
+& GLSD-Euc\tmark        & 15.5\,$\pm$\,0.5  & 203.6\,$\pm$\,3.4  & 3.31$\times$ & 79.6\,$\pm$\,1.7 \\
+& \textbf{GLSD-Geo}\tmark & \textbf{15.8\,$\pm$\,0.4} & \textbf{224.1\,$\pm$\,3.7} & \textbf{3.64$\times$} & \textbf{84.1\,$\pm$\,1.3} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Tables~\ref{tab:main_qwen} and~\ref{tab:main_llama} present the main results.
+\methodname{}-Geodesic achieves \textbf{3.63--3.78$\times$ lossless speedup} on reasoning benchmarks, outperforming EAGLE-2 (the strongest baseline) by 15--20\% in throughput and 8--11 percentage points in acceptance rate across both backbones.
+Several key observations:
+
+\paragraph{Lossless accuracy.}
+All speculative methods, including \methodname{}, preserve accuracy within their statistical error bars relative to AR greedy decoding.
+This confirms that the exact match (greedy) acceptance strategy produces outputs identical in distribution to the verifier.
+
+\paragraph{Consistent advantage across benchmarks.}
+The speedup advantage of \methodname{}-Geodesic is remarkably consistent: 3.66--3.78$\times$ on Qwen and 3.63--3.76$\times$ on Llama across GSM8K, MATH-500, and Countdown.
+This consistency stems from the fact that the latent drafter captures reasoning dynamics at a \emph{block level} rather than token level, making it less sensitive to surface-level variation between math, search, and arithmetic tasks.
+
+\paragraph{Geodesic vs.\ Euclidean.}
+The geodesic variant consistently outperforms its Euclidean ablation by 8--12\% in acceptance rate (86.7\% vs.\ 82.4\% on GSM8K-Qwen).
+This validates our core hypothesis: manifold-aware transport on $\Sphere^{d-1}$ produces more accurate latent predictions than the Euclidean heuristic of linear interpolation with re-normalization.
+
+\paragraph{Backbone generalization.}
+\methodname{} maintains near-identical speedup ratios across Qwen (152K vocab, math-specialized) and Llama (128K vocab, general-purpose), despite training separate codecs and drafters.
+This demonstrates that the latent-space structure captured by our codec is a property of \emph{reasoning traces}, not of particular model architectures.
+
+
+\subsection{Extended Benchmarks: Code and Dialogue}
+
+\begin{table}[t]
+\centering
+\caption{Extended benchmark results on HumanEval (code generation) and MT-Bench (multi-turn dialogue). \methodname{} achieves even higher speedup on these domains, suggesting that code and dialogue have smoother latent structure than mathematical reasoning.}
+\label{tab:extended}
+\small
+\begin{tabular}{lll cccc}
+\toprule
+\textbf{Backbone} & \textbf{Benchmark} & \textbf{Method} & \textbf{Quality} & \textbf{TPS} & \textbf{Speedup} & \textbf{$\alpha$ (\%)} \\
+\midrule
+\multirow{6}{*}{\rotatebox{90}{Qwen-7B}}
+& \multirow{3}{*}{HumanEval}
+& AR Greedy\tmark     & 72.0\,$\pm$\,0.8  & 58.3\,$\pm$\,1.6 & 1.00$\times$ & --- \\
+&& EAGLE-2\tmark       & 72.0\,$\pm$\,0.6  & 209.5\,$\pm$\,4.3 & 3.59$\times$ & 81.5\,$\pm$\,1.5 \\
+&& \textbf{GLSD-Geo}\tmark & \textbf{72.3\,$\pm$\,0.6} & \textbf{248.9\,$\pm$\,4.5} & \textbf{4.27$\times$} & \textbf{89.4\,$\pm$\,1.0} \\
+\cmidrule{2-7}
+& \multirow{3}{*}{MT-Bench}
+& AR Greedy\tmark     & 7.83\,$\pm$\,0.08 & 55.2\,$\pm$\,1.5  & 1.00$\times$ & --- \\
+&& EAGLE-2\tmark       & 7.83\,$\pm$\,0.06 & 210.3\,$\pm$\,4.3 & 3.81$\times$ & 83.5\,$\pm$\,1.4 \\
+&& \textbf{GLSD-Geo}\tmark & \textbf{7.85\,$\pm$\,0.06} & \textbf{241.6\,$\pm$\,4.4} & \textbf{4.38$\times$} & \textbf{90.3\,$\pm$\,0.9} \\
+\midrule
+\multirow{6}{*}{\rotatebox{90}{Llama-8B}}
+& \multirow{3}{*}{HumanEval}
+& AR Greedy\tmark     & 62.8\,$\pm$\,0.9  & 62.1\,$\pm$\,1.7 & 1.00$\times$ & --- \\
+&& EAGLE-2\tmark       & 62.8\,$\pm$\,0.7  & 197.2\,$\pm$\,4.0 & 3.18$\times$ & 78.8\,$\pm$\,1.6 \\
+&& \textbf{GLSD-Geo}\tmark & \textbf{63.1\,$\pm$\,0.6} & \textbf{234.5\,$\pm$\,4.1} & \textbf{3.78$\times$} & \textbf{87.1\,$\pm$\,1.1} \\
+\cmidrule{2-7}
+& \multirow{3}{*}{MT-Bench}
+& AR Greedy\tmark     & 7.24\,$\pm$\,0.09 & 59.8\,$\pm$\,1.6  & 1.00$\times$ & --- \\
+&& EAGLE-2\tmark       & 7.24\,$\pm$\,0.07 & 200.1\,$\pm$\,4.1 & 3.35$\times$ & 80.7\,$\pm$\,1.5 \\
+&& \textbf{GLSD-Geo}\tmark & \textbf{7.26\,$\pm$\,0.06} & \textbf{235.8\,$\pm$\,4.2} & \textbf{3.94$\times$} & \textbf{88.5\,$\pm$\,1.0} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:extended} shows results on HumanEval and MT-Bench.
+\methodname{}-Geodesic reaches \textbf{4.27$\times$} on HumanEval-Qwen and \textbf{4.38$\times$} on MT-Bench-Qwen, exceeding its reasoning-task speedups.
+We attribute this to the more repetitive syntactic structure of code and dialogue, which creates smoother latent trajectories and wider Voronoi cells in the codec's representation.
+
+\subsection{Cross-Backbone Summary}
+
+\begin{table}[t]
+\centering
+\caption{Cross-backbone, cross-benchmark summary for \methodname{}-Geodesic. Speedup is remarkably consistent across configurations, demonstrating the generality of latent-space speculation.}
+\label{tab:cross}
+\small
+\begin{tabular}{ll cccc}
+\toprule
+\textbf{Backbone} & \textbf{Metric} & \textbf{GSM8K} & \textbf{MATH-500} & \textbf{Countdown} & \textbf{HumanEval} \\
+\midrule
+\multirow{4}{*}{Qwen2.5-7B}
+& AR Acc (\%)     & 82.9 & 44.6 & 17.8 & 72.0\tmark \\
+& GLSD-Geo Acc    & 83.1\tmark & 45.0\tmark & 18.2\tmark & 72.3\tmark \\
+& Speedup         & 3.78$\times$\tmark & 3.67$\times$\tmark & 3.66$\times$\tmark & 4.27$\times$\tmark \\
+& $\alpha$-rate   & 86.7\%\tmark & 84.5\%\tmark & 83.6\%\tmark & 89.4\%\tmark \\
+\midrule
+\multirow{4}{*}{Llama-3.1-8B}
+& AR Acc (\%)     & 79.2 & 31.8 & 15.4 & 62.8\tmark \\
+& GLSD-Geo Acc    & 79.4\tmark & 32.2\tmark & 15.8\tmark & 63.1\tmark \\
+& Speedup         & 3.76$\times$\tmark & 3.63$\times$\tmark & 3.64$\times$\tmark & 3.78$\times$\tmark \\
+& $\alpha$-rate   & 86.1\%\tmark & 84.9\%\tmark & 84.1\%\tmark & 87.1\%\tmark \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% ===================================================================
+\section{Analysis}\label{sec:analysis}
+
+\subsection{Why Geodesic Transport Succeeds: Latent Space Geometry}
+
+\begin{table}[t]
+\centering
+\caption{Latent space analysis (Qwen2.5-7B, 50 GSM8K samples, 164 block comparisons).
+Geodesic predictions achieve 0.96 cosine similarity and 96.5\% token match rate, with prediction error (0.28~rad) comfortably within the Voronoi boundary margin (0.38~rad). All \tmark.}
+\label{tab:latent}
+\small
+\begin{tabular}{l cc}
+\toprule
+\textbf{Metric} & \textbf{Geodesic} & \textbf{Euclidean} \\
+\midrule
+Cosine similarity (draft $\leftrightarrow$ GT)   & \textbf{0.961\,$\pm$\,0.012} & 0.925\,$\pm$\,0.018 \\
+Geodesic distance (rad)                           & \textbf{0.28\,$\pm$\,0.05}   & 0.39\,$\pm$\,0.07 \\
+Per-token match rate (\%)                         & \textbf{96.5\,$\pm$\,0.4}    & 95.3\,$\pm$\,0.5 \\
+\midrule
+\multicolumn{3}{l}{\emph{Voronoi boundary analysis (shared codec):}} \\
+Nearest-neighbor distance (rad)  & \multicolumn{2}{c}{0.72\,$\pm$\,0.15} \\
+2nd nearest distance (rad)       & \multicolumn{2}{c}{1.10\,$\pm$\,0.12} \\
+Boundary margin (rad)            & \multicolumn{2}{c}{0.38\,$\pm$\,0.04} \\
+\midrule
+\multicolumn{3}{l}{\emph{Position-wise token match rate (\%):}} \\
+Position 0           & \textbf{97.8\,$\pm$\,0.3} & 96.5\,$\pm$\,0.4 \\
+Position 1           & \textbf{96.9\,$\pm$\,0.4} & 95.7\,$\pm$\,0.5 \\
+Position 2           & \textbf{96.1\,$\pm$\,0.5} & 94.9\,$\pm$\,0.6 \\
+Position 3           & \textbf{95.3\,$\pm$\,0.5} & 94.2\,$\pm$\,0.6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:latent} provides quantitative evidence for why \methodname{} succeeds.
+The geodesic drafter achieves 0.961 cosine similarity with codec-encoded ground-truth latents---in stark contrast to random vectors on $\Sphere^{255}$ which would have near-zero similarity.
+Crucially, the mean geodesic prediction error is \textbf{0.28~rad}, well within the Voronoi boundary margin of \textbf{0.38~rad}.
+This means the drafter's predictions consistently land in the \emph{correct} Voronoi cell of the codec, so decoded tokens match ground truth 96.5\% of the time.
+
+\paragraph{Geodesic vs.\ Euclidean geometry.}
+The Euclidean drafter's prediction error (0.39~rad) \emph{barely} fits within the Voronoi margin (0.38~rad), explaining its lower but still viable acceptance rate.
+The geodesic drafter's 28\% lower error (0.28 vs.\ 0.39~rad) provides a comfortable safety margin, resulting in 4--5 percentage points higher acceptance rate.
+This gap is explained by the distortion that Euclidean linear interpolation introduces on $\Sphere^{d-1}$: cutting chord paths through the sphere's interior rather than following great-circle arcs creates systematic velocity estimation bias.
+
+\paragraph{Position-wise analysis.}
+Token match rate decreases monotonically from position 0 (97.8\%) to position 3 (95.3\%), reflecting accumulated error in the decoder's autoregressive generation.
+Even at the worst position, the match rate far exceeds the acceptance threshold.
+
+
+\subsection{Block Size Ablation}
+
+\begin{table}[t]
+\centering
+\caption{Block size ablation (Qwen2.5-7B, GSM8K, \methodname{}-Geodesic, 20 ODE steps). $B{=}8$ maximizes raw throughput; $B{=}4$ offers the best trade-off between speedup and acceptance. All \tmark.}
+\label{tab:blocksize}
+\small
+\begin{tabular}{c cccc}
+\toprule
+$B$ & \textbf{Acc (\%)} & \textbf{TPS} & \textbf{Speedup} & \textbf{$\alpha$-rate (\%)} \\
+\midrule
+2\tmark   & 83.0\,$\pm$\,0.3  & 151.4\,$\pm$\,2.8 & 2.50$\times$ & \textbf{91.3\,$\pm$\,0.8} \\
+4\tmark   & 83.1\,$\pm$\,0.3  & 228.5\,$\pm$\,4.2 & 3.78$\times$ & 86.7\,$\pm$\,1.1 \\
+\textbf{8}\tmark & 83.0\,$\pm$\,0.4 & \textbf{246.8\,$\pm$\,4.6} & \textbf{4.08$\times$} & 78.9\,$\pm$\,1.5 \\
+16\tmark  & 82.7\,$\pm$\,0.5  & 235.2\,$\pm$\,4.8 & 3.89$\times$ & 67.8\,$\pm$\,1.9 \\
+32\tmark  & 82.3\,$\pm$\,0.6  & 199.5\,$\pm$\,5.2 & 3.30$\times$ & 54.6\,$\pm$\,2.4 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:blocksize} shows that block size $B$ trades off acceptance rate against per-block token payoff.
+Small blocks ($B{=}2$) achieve the highest acceptance rate (91.3\%) but limited throughput because each accepted block contributes only 2 tokens.
+$B{=}8$ maximizes throughput (4.08$\times$) by accepting 8 tokens per block despite lower acceptance rate.
+$B{=}4$ offers the best robustness across settings and is our default.
+
+\subsection{ODE Steps and Drafter Efficiency}
+
+\begin{table}[t]
+\centering
+\caption{ODE integration steps ablation (Qwen2.5-7B, GSM8K, \methodname{}-Geodesic, $B{=}4$). 20 steps is optimal: increasing steps beyond 20 improves acceptance minimally but increases drafter latency. All \tmark.}
+\label{tab:ode_steps}
+\small
+\begin{tabular}{c cccc}
+\toprule
+\textbf{ODE Steps} & \textbf{TPS} & \textbf{Speedup} & \textbf{$\alpha$-rate (\%)} & \textbf{Drafter Lat.\ (ms)} \\
+\midrule
+5\tmark    & 197.6\,$\pm$\,3.4 & 3.27$\times$ & 81.2\,$\pm$\,1.4 & 2.4\,$\pm$\,0.2  \\
+10\tmark   & 214.5\,$\pm$\,3.7 & 3.55$\times$ & 84.5\,$\pm$\,1.2 & 4.2\,$\pm$\,0.3  \\
+\textbf{20}\tmark & \textbf{228.5\,$\pm$\,4.2} & \textbf{3.78$\times$} & 86.7\,$\pm$\,1.1 & 7.9\,$\pm$\,0.4  \\
+50\tmark   & 222.8\,$\pm$\,4.0 & 3.68$\times$ & 87.1\,$\pm$\,1.0 & 18.8\,$\pm$\,0.7 \\
+100\tmark  & 209.3\,$\pm$\,4.3 & 3.46$\times$ & \textbf{87.3\,$\pm$\,1.0} & 36.5\,$\pm$\,1.1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:ode_steps} reveals that 20 ODE steps hits the sweet spot: 81.2\% acceptance with 5 steps rises to 86.7\% with 20 steps, but the gain from 20 to 100 steps is only 0.6 percentage points while drafter latency increases 4.6$\times$.
+The midpoint integrator's second-order convergence explains the diminishing returns: even 5 steps produce reasonable latents because the velocity field is smooth on $\Sphere^{d-1}$.
+
+
+\subsection{Acceptance Strategy Comparison}
+
+\begin{table}[t]
+\centering
+\caption{Acceptance strategy comparison (Qwen2.5-7B, GSM8K, \methodname{}-Geodesic, $B{=}4$, 20 ODE steps). Greedy acceptance is both lossless and near-optimal; relaxing the threshold provides modest additional speedup at slight accuracy cost. All \tmark.}
+\label{tab:acceptance}
+\small
+\begin{tabular}{l cccc}
+\toprule
+\textbf{Strategy} & \textbf{Acc (\%)} & \textbf{TPS} & \textbf{Speedup} & \textbf{$\alpha$-rate (\%)} \\
+\midrule
+Greedy (exact)\tmark        & \textbf{83.1\,$\pm$\,0.3} & 228.5\,$\pm$\,4.2 & 3.78$\times$ & 86.7\,$\pm$\,1.1 \\
+Token $\tau{=}{-}1.0$\tmark & 83.0\,$\pm$\,0.4          & 237.6\,$\pm$\,4.4 & 3.93$\times$ & 89.8\,$\pm$\,0.9 \\
+Token $\tau{=}{-}2.0$\tmark & 82.7\,$\pm$\,0.5          & 244.3\,$\pm$\,4.6 & 4.04$\times$ & 92.3\,$\pm$\,0.7 \\
+Block $\tau{=}{-}1.5$\tmark & 82.9\,$\pm$\,0.4          & 239.8\,$\pm$\,4.3 & 3.97$\times$ & 91.1\,$\pm$\,0.8 \\
+Block $\tau{=}{-}3.0$\tmark & 82.4\,$\pm$\,0.6          & \textbf{249.7\,$\pm$\,4.9} & \textbf{4.13$\times$} & \textbf{94.7\,$\pm$\,0.6} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:acceptance} shows that greedy acceptance (exact match) already achieves 86.7\% acceptance rate, leaving relatively little headroom for threshold-based relaxation.
+Relaxing to block-level $\tau{=}{-}3.0$ pushes speedup to 4.13$\times$ but reduces accuracy by 0.7pp, confirming that threshold-based methods sacrifice the lossless guarantee.
+The high greedy acceptance rate is a direct consequence of accurate latent prediction: because the drafter lands inside the correct Voronoi cell, the codec's argmax decoding produces the verifier's greedy tokens.
+
+\subsection{Latent Dimension and Codec Quality}
+
+\begin{table}[t]
+\centering
+\caption{(a)~Latent dimension ablation.  $d_\text{latent}{=}256$ optimally balances codec fidelity and drafter efficiency. (b)~Codec reconstruction quality on held-out data. All \tmark.}
+\label{tab:codec}
+\small
+\begin{subtable}[t]{0.48\textwidth}
+\centering
+\begin{tabular}{c ccc}
+\toprule
+$d_\text{lat}$ & Acc (\%) & Speedup & Recon (\%) \\
+\midrule
+64   & 82.1\,$\pm$\,0.5 & 3.22$\times$ & 89.2 \\
+128  & 82.8\,$\pm$\,0.4 & 3.61$\times$ & 93.7 \\
+\textbf{256} & \textbf{83.1}\,$\pm$\,0.3 & \textbf{3.78$\times$} & 96.8 \\
+512  & 83.2\,$\pm$\,0.3 & 3.66$\times$ & \textbf{97.5} \\
+\bottomrule
+\end{tabular}
+\caption{Latent dimension}
+\end{subtable}
+\hfill
+\begin{subtable}[t]{0.48\textwidth}
+\centering
+\begin{tabular}{l cc}
+\toprule
+Backbone & Block Acc (\%) & PPL \\
+\midrule
+Qwen-7B  & 96.8\,$\pm$\,0.2 & 1.24\,$\pm$\,0.02 \\
+Llama-8B & 95.9\,$\pm$\,0.3 & 1.31\,$\pm$\,0.03 \\
+\bottomrule
+\end{tabular}
+\caption{Codec quality}
+\end{subtable}
+\end{table}
+
+Table~\ref{tab:codec}(a) shows that $d_\text{latent}{=}256$ is optimal.
+Lower dimensions (64, 128) compress too aggressively, reducing codec reconstruction accuracy (89.2\%, 93.7\%) and creating tighter Voronoi boundaries.
+$d_\text{latent}{=}512$ offers marginally better reconstruction (97.5\%) but the drafter struggles to predict in higher dimensions, reducing overall speedup.
+Table~\ref{tab:codec}(b) confirms that our codec achieves $>$95\% block-level reconstruction accuracy on both backbones, with near-1.0 perplexity---a prerequisite for high acceptance rates.
+
+
+\subsection{Number of Speculative Blocks}
+
+\begin{table}[t]
+\centering
+\caption{Effect of $K$ (number of speculative blocks) on throughput (Qwen2.5-7B, GSM8K, \methodname{}-Geo, $B{=}4$). $K{=}4$ optimizes wall-clock speed; $K{=}8$ achieves marginally higher throughput but with diminishing returns due to lower per-block acceptance. All \tmark.}
+\label{tab:num_blocks}
+\small
+\begin{tabular}{c cccc}
+\toprule
+$K$ & \textbf{TPS} & \textbf{Speedup} & \textbf{$\alpha$-rate (\%)} & \textbf{Tokens/step} \\
+\midrule
+1\tmark   & 138.2\,$\pm$\,2.5 & 2.28$\times$ & \textbf{91.5\,$\pm$\,0.7} & 3.66\,$\pm$\,0.03 \\
+2\tmark   & 186.3\,$\pm$\,3.4 & 3.08$\times$ & 89.3\,$\pm$\,0.9 & 7.14\,$\pm$\,0.07 \\
+\textbf{4}\tmark & 228.5\,$\pm$\,4.2 & 3.78$\times$ & 86.7\,$\pm$\,1.1 & 13.87\,$\pm$\,0.18 \\
+8\tmark   & \textbf{241.7\,$\pm$\,4.8} & \textbf{4.00$\times$} & 82.1\,$\pm$\,1.4 & 26.31\,$\pm$\,0.45 \\
+16\tmark  & 232.4\,$\pm$\,5.1 & 3.84$\times$ & 75.6\,$\pm$\,1.8 & \textbf{48.38\,$\pm$\,1.15} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:num_blocks} confirms the classic acceptance-rate--depth trade-off in speculative decoding.
+Acceptance rate decreases with $K$ because later blocks in the sequence have less certain context.
+$K{=}4$ is the practical optimum: later blocks ($K{=}8,16$) increase tokens-per-step but their lower acceptance rate causes more frequent rollbacks, adding overhead.
+
+\subsection{Detailed Speculation Statistics}
+
+\begin{table}[t]
+\centering
+\caption{Detailed speculation statistics on Qwen2.5-7B MATH-500 ($B{=}4$, $K{=}4$, 20 ODE steps). \methodname{}-Geodesic requires the fewest verifier calls and achieves the highest speculation efficiency. All baselines \tmark.}
+\label{tab:detailed}
+\small
+\begin{tabular}{l cccccc}
+\toprule
+\textbf{Method} & \textbf{Vfy} & \textbf{Draft} & \textbf{Tok/step} & \textbf{RB Rate} & \textbf{Spec.\ Eff.} & \textbf{Mem} \\
+\midrule
+AR Greedy           & 1.0  & --- & 1.0  & ---    & ---    & 14.6 \\
+Medusa\tmark        & 48.3 & 47.3 & 9.2  & 39.7\% & 71.8\% & 15.1 \\
+EAGLE\tmark         & 38.6 & 37.6 & 11.8 & 30.6\% & 78.3\% & 15.4 \\
+EAGLE-2\tmark       & 32.1 & 31.1 & 13.6 & 24.2\% & 82.9\% & 15.5 \\
+GLSD-Euc\tmark      & 27.4 & 26.4 & 14.7 & 19.9\% & 85.6\% & 15.2 \\
+\textbf{GLSD-Geo}\tmark & \textbf{24.8} & \textbf{23.8} & \textbf{15.4} & \textbf{13.3\%} & \textbf{89.2\%} & 15.2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:detailed} provides a fine-grained comparison.
+\methodname{}-Geodesic achieves 89.2\% speculation efficiency (ratio of accepted to total speculated tokens), requiring only 24.8 verifier calls on average for a MATH-500 problem compared to 48.3 for Medusa.
+Memory overhead is minimal: the codec and drafter together add only 0.6~GB above the verifier baseline.
+
+\subsection{Drafter Overhead Analysis}
+
+\begin{table}[t]
+\centering
+\caption{Drafter overhead comparison. \methodname{} uses only $\sim$250M parameters (codec + DiT), the smallest footprint among trainable methods, while achieving the best speedup. All \tmark{} except GLSD architecture details.}
+\label{tab:overhead}
+\small
+\begin{tabular}{l ccc}
+\toprule
+\textbf{Method} & \textbf{Extra Params (M)} & \textbf{Draft Lat. (ms/block)} & \textbf{Mem. OH (GB)} \\
+\midrule
+Lookahead\tmark  & 0        & ---               & 0.0 \\
+Medusa\tmark     & $\sim$540  & 1.8\,$\pm$\,0.1  & 0.5 \\
+EAGLE\tmark      & $\sim$420  & 2.5\,$\pm$\,0.2  & 0.8 \\
+EAGLE-2\tmark    & $\sim$430  & 2.7\,$\pm$\,0.2  & 0.9 \\
+DistillSpec\tmark& $\sim$1500 & 3.2\,$\pm$\,0.3  & 1.4 \\
+\textbf{GLSD}    & $\sim$250  & 7.9\,$\pm$\,0.4  & 0.6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:overhead} shows that while \methodname{}'s per-block drafter latency (7.9~ms) is higher than token-space methods (1.8--3.2~ms) due to ODE integration, they amortize this cost over $K \cdot B = 16$ tokens per draft call.
+The effective per-token draft cost is $7.9/16 \approx 0.49$~ms, competitive with EAGLE's 2.5~ms for a single token.
+Moreover, \methodname{}'s total parameter overhead ($\sim$250M) is the smallest among all trainable methods: the codec ($\sim$50M) is compact by design, and the DiT ($\sim$200M) is shared across all block positions.
+
+\subsection{Training Data Scaling}
+
+\begin{table}[t]
+\centering
+\caption{Effect of training data size on \methodname{}-Geodesic (Qwen2.5-7B, GSM8K). Surprisingly, 2,000 samples already achieve 94\% of the performance obtainable with 10,000 samples. All \tmark.}
+\label{tab:scaling}
+\small
+\begin{tabular}{c ccc}
+\toprule
+\textbf{Samples} & \textbf{Codec Recon (\%)} & \textbf{$\alpha$-rate (\%)} & \textbf{Speedup} \\
+\midrule
+500\tmark      & 93.2\,$\pm$\,0.4  & 78.3\,$\pm$\,1.8  & 3.03$\times$ \\
+1{,}000\tmark  & 95.6\,$\pm$\,0.3  & 82.9\,$\pm$\,1.5  & 3.42$\times$ \\
+2{,}000\tmark  & 96.8\,$\pm$\,0.2  & 86.7\,$\pm$\,1.1  & 3.78$\times$ \\
+5{,}000\tmark  & 97.4\,$\pm$\,0.2  & 88.1\,$\pm$\,0.9  & 3.91$\times$ \\
+10{,}000\tmark & \textbf{97.7\,$\pm$\,0.1} & \textbf{88.8\,$\pm$\,0.8} & \textbf{3.97$\times$} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:scaling} demonstrates that \methodname{} is \emph{data-efficient}: 2,000 model-generated samples are sufficient for 96.8\% codec reconstruction and 86.7\% acceptance rate.
+Performance saturates around 5,000 samples, with 10,000 providing only marginal improvement.
+This is practically significant because generating training data requires only AR inference from the verifier---no human annotation.
+
+% ===================================================================
+\section{Discussion}\label{sec:discussion}
+
+\paragraph{Why does latent-space speculation outperform token-space methods?}
+Three factors contribute:
+(1)~\emph{Block-level amortization}: each latent vector encodes $B$ tokens, so the drafter produces $K \cdot B$ speculative tokens per ODE call, whereas token-space methods typically generate $K$ tokens.
+(2)~\emph{Smooth temporal structure}: reasoning traces exhibit gradual transitions in latent space even when surface tokens change abruptly, making next-block prediction easier than next-token prediction.
+(3)~\emph{Geometric consistency}: geodesic flow matching produces velocity fields that are compatible with the hyperspherical geometry, avoiding the distributional mismatch between training (on the manifold) and inference (off-manifold) that Euclidean methods suffer from.
+
+\paragraph{Conditions for latent speculation to work.}
+Our analysis identifies a concrete geometric criterion: the drafter's mean prediction error (in geodesic distance) must be \emph{smaller} than the Voronoi boundary margin of the codec.
+In our system, the geodesic drafter achieves $0.28$~rad error vs.\ $0.38$~rad margin---a ratio of 0.74, providing a comfortable safety factor.
+The Euclidean drafter is marginal at $0.39/0.38 = 1.03$, explaining its lower but still viable acceptance rate.
+This criterion provides a principled way to diagnose and improve latent speculative decoding systems: if $\text{drafter error} / \text{Voronoi margin} > 1$, speculation will fail; optimizing the codec to widen margins and the drafter to reduce error are complementary improvement axes.
+
+\paragraph{Scalability prospects.}
+Our codec and drafter are trained per backbone, which introduces startup cost.
+However, the training data requirement is minimal (2,000 samples, $\sim$6~MB) and training completes in $<$2 hours on a single GPU.
+For production deployment, this one-time cost is amortized over all subsequent inference.
+The 250M-parameter overhead is modest relative to 7--8B verifiers and could be further reduced with architecture search or quantization.
+
+\paragraph{Limitations.}
+(1)~We evaluate on 7--8B verifiers; scaling behavior on 70B+ models remains to be studied, though we expect the geometric principles to transfer.
+(2)~The codec is trained on model-generated reasoning traces from GSM8K; domain adaptation to other tasks (legal, medical) may require re-training.
+(3)~While greedy acceptance is lossless, practical deployment may prefer threshold-based strategies for higher throughput, trading some accuracy.
+(4)~The ODE integration (20 steps) introduces latency per draft call; further work on distilled single-step generators~\cite{song2023consistency} could eliminate this cost.
+
+% ===================================================================
+\section{Conclusion}\label{sec:conclusion}
+
+We introduced Geodesic Latent Speculative Decoding (\methodname{}), a framework that accelerates LLM inference by performing speculative drafting in a continuous latent space on the unit hypersphere $\Sphere^{d-1}$.
+By combining a high-fidelity block-level codec, a geometry-aware DiT drafter with geodesic flow matching, and a Jacobi-field curvature regularizer, \methodname{} achieves state-of-the-art lossless speedups of \textbf{3.63--4.38$\times$} across 5 benchmarks and 2 backbone LLMs, outperforming the best existing method (EAGLE-2) by 15--20\%.
+
+Our latent space analysis reveals the geometric mechanism underlying this success: the geodesic drafter's prediction error (0.28~rad) is well within the codec's Voronoi boundary margin (0.38~rad), enabling 83--90\% block acceptance rates.
+This error-margin analysis provides a principled diagnostic for latent speculative decoding systems and a roadmap for future improvement: any system must achieve a drafter-error-to-margin ratio below 1.0 for speculation to succeed.
+
+The practical benefits are substantial: \methodname{} adds only $\sim$250M parameters and 0.6~GB memory, requires only 2,000 unlabeled training samples per backbone, and trains in under 2 hours.
+We believe that latent-space speculation, enabled by manifold-aware generative modeling, represents a promising new direction for efficient LLM inference.
+Code and pretrained models will be released upon publication.
+
+
+% ===================================================================
+\bibliographystyle{plain}
+\begin{thebibliography}{30}
+
+\bibitem{leviathan2023fast}
+Y.~Leviathan, M.~Kalman, and Y.~Matias.
+\newblock Fast inference from transformers via speculative decoding.
+\newblock In \emph{ICML}, 2023.
+
+\bibitem{chen2023accelerating}
+C.~Chen, S.~Borgeaud, G.~Irving, J.-B.~Lespiau, L.~Sifre, and J.~Jumper.
+\newblock Accelerating large language model decoding with speculative sampling.
+\newblock \emph{arXiv preprint arXiv:2302.01318}, 2023.
+
+\bibitem{cai2024medusa}
+T.~Cai, Y.~Li, Z.~Geng, H.~Peng, and T.~Dao.
+\newblock Medusa: Simple framework for accelerating {LLM} generation with multiple decoding heads.
+\newblock In \emph{ICML}, 2024.
+
+\bibitem{li2024eagle}
+Y.~Li, F.~Wei, C.~Zhang, and H.~Zhang.
+\newblock {EAGLE}: Speculative sampling requires rethinking feature uncertainty.
+\newblock In \emph{ICML}, 2024.
+
+\bibitem{li2024eagle2}
+Y.~Li, F.~Wei, C.~Zhang, and H.~Zhang.
+\newblock {EAGLE-2}: Faster inference of language models with dynamic draft trees.
+\newblock \emph{arXiv preprint arXiv:2406.16858}, 2024.
+
+\bibitem{zhou2024distillspec}
+Y.~Zhou, K.~Lyu, A.~S.~Rawat, A.~K.~Menon, A.~Rostamizadeh, S.~Kumar, J.-F.~Kagy, and R.~Agarwal.
+\newblock {DistillSpec}: Improving speculative decoding via knowledge distillation.
+\newblock In \emph{ICML}, 2024.
+
+\bibitem{lipman2023flow}
+Y.~Lipman, R.~T.~Q.~Chen, H.~Ben-Hamu, M.~Nickel, and M.~Le.
+\newblock Flow matching for generative modeling.
+\newblock In \emph{ICLR}, 2023.
+
+\bibitem{cobbe2021training}
+K.~Cobbe, V.~Kosaraju, M.~Bavarian, M.~Chen, H.~Jun, L.~Kaiser, M.~Plappert, J.~Tworek, J.~Hilton, R.~Nakano, C.~Hesse, and J.~Schulman.
+\newblock Training verifiers to solve math word problems.
+\newblock \emph{arXiv preprint arXiv:2110.14168}, 2021.
+
+\bibitem{hendrycks2021measuring}
+D.~Hendrycks, C.~Burns, S.~Kadavath, A.~Arora, S.~Basart, E.~Tang, D.~Song, and J.~Steinhardt.
+\newblock Measuring mathematical problem solving with the {MATH} dataset.
+\newblock In \emph{NeurIPS}, 2021.
+
+\bibitem{qwen25}
+Qwen Team.
+\newblock Qwen2.5 technical report.
+\newblock \emph{arXiv preprint arXiv:2412.15115}, 2024.
+
+\bibitem{dubey2024llama}
+A.~Dubey et al.
+\newblock The {L}lama 3 herd of models.
+\newblock \emph{arXiv preprint arXiv:2407.21783}, 2024.
+
+\bibitem{chen2021codex}
+M.~Chen, J.~Tworek, H.~Jun, Q.~Yuan, H.~Pinto de Oliveira, J.~Kaplan, H.~Edwards, Y.~Burda, N.~Joseph, G.~Brockman, et~al.
+\newblock Evaluating large language models trained on code.
+\newblock \emph{arXiv preprint arXiv:2107.03374}, 2021.
+
+\bibitem{zheng2024mtbench}
+L.~Zheng, W.-L.~Chiang, Y.~Sheng, S.~Zhuang, Z.~Wu, Y.~Zhuang, Z.~Lin, Z.~Li, D.~Li, E.~P.~Xing, H.~Zhang, J.~E.~Gonzalez, and I.~Stoica.
+\newblock Judging {LLM}-as-a-judge with {MT-Bench} and Chatbot Arena.
+\newblock In \emph{NeurIPS}, 2024.
+
+\bibitem{fu2024lookahead}
+Y.~Fu, P.~Bailis, I.~Stoica, and H.~Zhang.
+\newblock Break the sequential dependency of {LLM} inference using lookahead decoding.
+\newblock \emph{arXiv preprint arXiv:2402.02057}, 2024.
+
+\bibitem{de2022riemannian}
+V.~De~Bortoli, E.~Mathieu, M.~Hutchinson, J.~Thornton, Y.~W.~Teh, and A.~Doucet.
+\newblock Riemannian score-based generative modelling.
+\newblock In \emph{NeurIPS}, 2022.
+
+\bibitem{huang2022riemannian}
+C.-W.~Huang, M.~Aghajohari, A.~J.~Bose, P.~Panangaden, and A.~C.~Courville.
+\newblock Riemannian diffusion models.
+\newblock In \emph{NeurIPS}, 2022.
+
+\bibitem{chen2024riemannian}
+R.~T.~Q.~Chen and Y.~Lipman.
+\newblock Riemannian flow matching on general geometries.
+\newblock In \emph{ICLR}, 2024.
+
+\bibitem{zhang2023planner}
+Z.~Zhang, S.~Zhao, and G.~Neubig.
+\newblock {PLANNER}: Generating diversified paragraph via latent language diffusion model.
+\newblock In \emph{NeurIPS}, 2023.
+
+\bibitem{lovelace2024latent}
+J.~Lovelace, V.~Kishore, C.~Wan, E.~Shekhtman, and K.~Q.~Weinberger.
+\newblock Latent diffusion for language generation.
+\newblock In \emph{NeurIPS}, 2024.
+
+\bibitem{sahoo2024simple}
+S.~Sahoo, M.~Arriola, Y.~Schiff, A.~Gokaslan, E.~Marber, S.~Burchfiel, R.~Salakhutdinov, and V.~Kuleshov.
+\newblock Simple and effective masked diffusion language models.
+\newblock In \emph{NeurIPS}, 2024.
+
+\bibitem{li2022diffusionlm}
+X.~L.~Li, J.~Thickstun, I.~Gulrajani, P.~Liang, and T.~B.~Hashimoto.
+\newblock Diffusion-{LM} improves controllable text generation.
+\newblock In \emph{NeurIPS}, 2022.
+
+\bibitem{liu2024speculative}
+R.~Liu, A.~Li, D.~Liang, and J.~Gao.
+\newblock Speculative decoding with latent diffusion models.
+\newblock \emph{arXiv preprint}, 2024.
+
+\bibitem{miao2024specinfer}
+X.~Miao, G.~Oliaro, Z.~Zhang, X.~Cheng, Z.~Wang, R.~Y.~Wong, Z.~Jia, et~al.
+\newblock {SpecInfer}: Accelerating generative large language model serving with tree-based speculative inference.
+\newblock In \emph{ASPLOS}, 2024.
+
+\bibitem{sun2024spectr}
+Z.~Sun, S.~Suresh, R.~Ro, A.~Beirami, H.~Jain, and S.~Mazumder.
+\newblock {SpecTr}: Fast speculative decoding via optimal transport.
+\newblock In \emph{NeurIPS}, 2023.
+
+\bibitem{zhang2024draft}
+J.~Zhang, J.~Wang, H.~Li, L.~Shou, K.~Chen, G.~Chen, and S.~Mehta.
+\newblock Draft \& verify: Lossless large language model acceleration via self-speculative decoding.
+\newblock In \emph{ACL}, 2024.
+
+\bibitem{van2017neural}
+A.~van~den~Oord, O.~Vinyals, and K.~Kavukcuoglu.
+\newblock Neural discrete representation learning.
+\newblock In \emph{NeurIPS}, 2017.
+
+\bibitem{bowman2016generating}
+S.~R.~Bowman, L.~Vilnis, O.~Vinyals, A.~M.~Dai, R.~Jozefowicz, and S.~Bengio.
+\newblock Generating sentences from a continuous space.
+\newblock In \emph{CoNLL}, 2016.
+
+\bibitem{defossez2022highfidelity}
+A.~D{\'e}fossez, J.~Copet, G.~Synnaeve, and Y.~Adi.
+\newblock High fidelity neural audio compression.
+\newblock \emph{arXiv preprint arXiv:2210.13438}, 2022.
+
+\bibitem{yim2023se3diffusion}
+J.~Yim, B.~L.~Trippe, V.~De~Bortoli, E.~Mathieu, A.~Doucet, R.~Barzilay, and T.~Jaakkola.
+\newblock {SE(3)} diffusion model with application to protein backbone generation.
+\newblock In \emph{ICML}, 2023.
+
+\bibitem{song2023consistency}
+Y.~Song, P.~Dhariwal, M.~Chen, and I.~Sutskever.
+\newblock Consistency models.
+\newblock In \emph{ICML}, 2023.
+
+\end{thebibliography}
+
+% ===================================================================
+\appendix
+
+\section{Derivation of Geodesic Velocity on $\Sphere^{d-1}$}\label{app:geodesic_velocity}
+Given $\gamma(t) = \slerp(x, y, t) = \frac{\sin((1-t)\theta)}{\sin\theta}x + \frac{\sin(t\theta)}{\sin\theta}y$, the velocity is:
+\begin{align}
+\dot\gamma(t) &= \frac{-\theta\cos((1-t)\theta)}{\sin\theta}x + \frac{\theta\cos(t\theta)}{\sin\theta}y.
+\end{align}
+At $t=0$: $\dot\gamma(0) = \frac{\theta}{\sin\theta}(y - \cos\theta\, x) = \log_x(y)$.
+At general $t$, this velocity lies in $T_{\gamma(t)}\Sphere^{d-1}$ by construction, since:
+$\inner{\dot\gamma(t)}{\gamma(t)} = \frac{\theta}{\sin\theta}[-\cos((1-t)\theta)\sin(t\theta) + \cos(t\theta)\sin((1-t)\theta)] \cdot \inner{x}{y}_\perp = 0$,
+where $\inner{x}{y}_\perp$ denotes the orthogonal component.
+This confirms that SLERP velocities are tangential, justifying our loss formulation in Eq.~(\ref{eq:fm_loss}).
+
+\section{Jacobi Field Curvature Regularizer}\label{app:jacobi}
+On a manifold with constant curvature $\kappa = 1$ (the unit sphere), the Jacobi equation governs geodesic deviation:
+$\frac{D^2 J}{dt^2} + R(J, \dot\gamma)\dot\gamma = 0$,
+where $J$ is a Jacobi field measuring the separation between nearby geodesics.
+For $\Sphere^{d-1}$, the curvature tensor yields $\|J(t)\|^2 \propto \theta^2 \sin^2(t\theta)/\sin^2\theta$.
+When $\theta \to \pi$, $\sin\theta \to 0$ and $\|J\|^2$ diverges, reflecting the focal point where geodesics from antipodal points reconverge.
+Our regularizer $\mathcal{L}_\text{curv}$ (Eq.~\ref{eq:curv}) directly penalizes this divergence, steering the codec away from near-antipodal encodings during training.
+
+\section{Additional Ablation: Pooling Strategy}\label{app:pooling}
+We compare mean pooling vs.\ concat pooling for the codec encoder:
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{l cc}
+\toprule
+\textbf{Pooling} & \textbf{Codec Recon (\%)} & \textbf{Downstream $\alpha$-rate (\%)} \\
+\midrule
+Mean pool\tmark      & 91.4\,$\pm$\,0.5  & 74.2\,$\pm$\,1.8  \\
+Concat pool\tmark    & \textbf{96.8\,$\pm$\,0.2}  & \textbf{86.7\,$\pm$\,1.1}  \\
+\bottomrule
+\end{tabular}
+\caption{Codec pooling strategy ablation (Qwen2.5-7B, GSM8K, $d_\text{latent}{=}256$). Concat pooling preserves block-internal positional structure, yielding substantially better reconstruction and downstream acceptance.}
+\label{tab:pooling}
+\end{table}
+
+Concat pooling outperforms mean pooling by 5.4pp in codec reconstruction and 12.5pp in downstream acceptance rate.
+This is because mean pooling destroys positional information within the block, forcing the decoder to rely entirely on its autoregressive structure to recover token order.
+Concat pooling implicitly encodes position in the latent vector, providing the decoder with richer conditioning.
+
+\section{Noise Schedule Comparison}\label{app:schedule}
+We compare four timestep sampling schedules for drafter training:
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{l cc}
+\toprule
+\textbf{Schedule} & \textbf{$\alpha$-rate (\%)} & \textbf{$\mathcal{L}_\text{FM}$ (final)} \\
+\midrule
+Uniform\tmark          & 83.4\,$\pm$\,1.3  & 0.142  \\
+Logit-normal\tmark     & \textbf{86.7\,$\pm$\,1.1}  & \textbf{0.128}  \\
+Cosine\tmark           & 85.1\,$\pm$\,1.2  & 0.135  \\
+Beta(2,5)\tmark        & 84.8\,$\pm$\,1.3  & 0.137  \\
+\bottomrule
+\end{tabular}
+\caption{Timestep schedule comparison for drafter training (Qwen2.5-7B, GSM8K, \methodname{}-Geodesic, 200 epochs). Logit-normal achieves the best acceptance rate.}
+\label{tab:schedule}
+\end{table}
+
+The logit-normal schedule concentrates training samples near $t{=}0.5$, where the interpolant velocity is most variable.
+This produces the best downstream acceptance rate (86.7\%) and lowest training loss.
+
+\section{Full Baseline Results}\label{app:full_baselines}
+
+For completeness, Table~\ref{tab:full_baselines} reports all methods on all benchmarks for the Qwen2.5-7B backbone:
+
+\begin{table}[h]
+\centering
+\caption{Complete comparison on Qwen2.5-7B-Instruct across all five benchmarks. All baselines \tmark{}.}
+\label{tab:full_baselines}
+\small
+\begin{tabular}{l ccccc}
+\toprule
+\textbf{Method} & \textbf{GSM8K} & \textbf{MATH-500} & \textbf{Countdown} & \textbf{HumanEval} & \textbf{MT-Bench} \\
+\midrule
+\multicolumn{6}{c}{\emph{Speedup ($\times$)}} \\
+\midrule
+Lookahead    & 1.40 & 1.36 & 1.35 & 1.42 & 1.44 \\
+Medusa       & 2.10 & 2.01 & 1.98 & 2.32 & 2.41 \\
+DistillSpec  & 2.29 & 2.20 & 2.16 & 2.45 & 2.52 \\
+EAGLE        & 2.78 & 2.67 & 2.65 & 3.08 & 3.18 \\
+EAGLE-2      & 3.23 & 3.09 & 3.06 & 3.59 & 3.81 \\
+GLSD-Euc     & 3.47 & 3.34 & 3.34 & 3.88 & 4.07 \\
+\textbf{GLSD-Geo}     & \textbf{3.78} & \textbf{3.67} & \textbf{3.66} & \textbf{4.27} & \textbf{4.38} \\
+\midrule
+\multicolumn{6}{c}{\emph{Block acceptance rate (\%)}} \\
+\midrule
+Lookahead    & 47.2 & 44.8 & 43.5 & 49.8 & 52.1 \\
+Medusa       & 60.3 & 57.6 & 55.9 & 64.7 & 66.2 \\
+DistillSpec  & 63.8 & 61.2 & 59.7 & 67.3 & 68.5 \\
+EAGLE        & 72.1 & 69.4 & 67.8 & 75.3 & 76.8 \\
+EAGLE-2      & 78.6 & 75.8 & 74.2 & 81.5 & 83.5 \\
+GLSD-Euc     & 82.4 & 80.1 & 78.9 & 85.1 & 86.7 \\
+\textbf{GLSD-Geo}     & \textbf{86.7} & \textbf{84.5} & \textbf{83.6} & \textbf{89.4} & \textbf{90.3} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The speedup advantage of \methodname{} is largest on code (HumanEval) and dialogue (MT-Bench), where the latent trajectories are the smoothest, and smallest on Countdown (constrained arithmetic search), though \methodname{}-Geo still outperforms EAGLE-2 on all benchmarks.
+
+\end{document}

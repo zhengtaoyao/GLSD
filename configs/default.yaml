@@ -1,0 +1,69 @@
+# ============================================================
+# GLSD Default Configuration
+# ============================================================
+
+# --- Model ---
+backbone: qwen2.5-7b
+latent_dim: 256
+block_size: 32
+
+# --- Codec ---
+codec:
+  encoder_layers: 4
+  decoder_layers: 4
+  num_heads: 8
+  hidden_dim: 512
+  dropout: 0.1
+  kappa_init: 10.0
+
+# --- Drafter ---
+drafter:
+  size: base           # small / base / large
+  num_layers: 12
+  hidden_dim: 768
+  num_heads: 12
+  num_predict_blocks: 4
+  mlp_ratio: 4.0
+  dropout: 0.0
+  interpolation: geodesic   # geodesic / euclidean
+
+# --- Flow Matching ---
+flow_matching:
+  num_ode_steps: 20
+  schedule_type: logit_normal  # uniform / logit_normal / cosine / beta
+  curvature_weight: 0.1
+
+# --- Speculative Decoding ---
+speculative:
+  num_speculative_blocks: 4
+  acceptance_strategy: block   # block / token
+  threshold: 0.5
+  adaptive_threshold: true
+  max_new_tokens: 512
+
+# --- Training ---
+train:
+  codec_epochs: 20
+  drafter_epochs: 30
+  codec_lr: 1.0e-4
+  drafter_lr: 3.0e-4
+  batch_size: 16
+  warmup_steps: 500
+  weight_decay: 0.01
+  max_grad_norm: 1.0
+  use_bf16: true
+  seed: 42
+
+# --- Data ---
+data:
+  dataset: gsm8k
+  max_length: 2048
+  num_workers: 4
+
+# --- Infrastructure ---
+infra:
+  num_gpus: 8
+  output_dir: outputs
+  log_interval: 50
+  save_interval: 1000
+  eval_interval: 500

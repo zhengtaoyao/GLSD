@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "glsd"
+version = "0.1.0"
+description = "Geodesic Latent Speculative Decoding for Reasoning Language Models"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+authors = [{name = "GLSD Research Team"}]
+
+dependencies = [
+    "torch>=2.4.0",
+    "transformers>=4.44.0",
+    "accelerate>=0.33.0",
+    "datasets>=2.20.0",
+    "tokenizers>=0.19.0",
+    "safetensors>=0.4.0",
+    "einops>=0.8.0",
+    "omegaconf>=2.3.0",
+    "hydra-core>=1.3.0",
+    "wandb>=0.17.0",
+    "numpy>=1.26.0",
+    "scipy>=1.13.0",
+    "matplotlib>=3.9.0",
+    "seaborn>=0.13.0",
+    "pandas>=2.2.0",
+    "tqdm>=4.66.0",
+    "rich>=13.7.0",
+    "jsonlines>=4.0.0",
+    "sympy>=1.12.0",
+    "sentencepiece>=0.2.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0", "pytest-cov", "black", "ruff", "mypy"]
+flash = ["flash-attn>=2.6.0"]
+vllm = ["vllm>=0.5.0"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = "test_*.py"

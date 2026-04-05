@@ -1,0 +1,12 @@
+# Evaluation: MATH-500
+data:
+  dataset: math500
+  split: test
+
+speculative:
+  max_new_tokens: 1024
+  num_speculative_blocks: 4
+
+eval:
+  max_samples: 500
+  seed: 42
